@@ -38,3 +38,25 @@ export const listAuditLogsQuerySchema = z.object({
 
 export type ListAuditLogsQuery = z.infer<typeof listAuditLogsQuerySchema>;
 export type ListAuditLogsQueryInput = z.input<typeof listAuditLogsQuerySchema>;
+
+export const listTenantsQuerySchema = z.object({
+  cursor: z
+    .string()
+    .trim()
+    .max(256)
+    .optional()
+    .transform((val) => (val && val.length > 0 ? val : undefined)),
+  limit: z
+    .union([z.number(), z.string().regex(/^\d+$/, 'Limit must be an integer')])
+    .pipe(z.coerce.number().int().min(1).max(100))
+    .default(50),
+  search: z
+    .string()
+    .trim()
+    .max(120)
+    .optional()
+    .transform((val) => (val && val.length > 0 ? val : undefined)),
+});
+
+export type ListTenantsQuery = z.infer<typeof listTenantsQuerySchema>;
+export type ListTenantsQueryInput = z.input<typeof listTenantsQuerySchema>;

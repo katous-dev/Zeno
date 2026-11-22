@@ -43,6 +43,7 @@ export interface ApiErrorResponse {
 }
 
 export type UserRole = 'user' | 'super_admin';
+export type UserStatus = 'pending' | 'active' | 'suspended';
 
 export interface AuthUser {
 	userId: string;
@@ -144,4 +145,53 @@ export interface AccessKeyDto {
 export interface CreateAccessKeyResponseDto {
 	key: AccessKeyDto;
 	secretAccessKey: string;
+}
+
+export interface PlanDto {
+	id: string;
+	code: string;
+	name: string;
+	maxStorageBytes: number;
+	maxBuckets: number;
+	maxAccessKeys: number;
+	maxFileSizeBytes: number;
+	isActive: boolean;
+}
+
+export interface AdminSystemStatsDto {
+	clusterHealthy: boolean;
+	rustfsHealthy: boolean;
+	redisHealthy: boolean;
+	totalUsedBytes: number;
+	totalAllocatedQuotaBytes: number;
+	totalEffectiveLimitBytes: number;
+	totalBuckets: number;
+	publicBuckets: number;
+	totalTenants: number;
+	activeTenants: number;
+	suspendedTenants: number;
+	pendingTenants: number;
+	overQuotaTenants: number;
+}
+
+export interface TenantSummaryDto {
+	id: string;
+	email: string;
+	fullName: string;
+	role: UserRole;
+	status: UserStatus;
+	planId: string;
+	planCode: string;
+	planName: string;
+	customStorageBytes: number | null;
+	effectiveStorageLimitBytes: number;
+	usedBytes: number;
+	allocatedQuotaBytes: number;
+	activeBucketCount: number;
+	isOverQuota: boolean;
+	rustfsIamUser: string;
+	bucketPrefix: string;
+	iamProvisionedAt: string | null;
+	createdAt: string;
+	updatedAt: string;
 }

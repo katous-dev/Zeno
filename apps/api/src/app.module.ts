@@ -6,6 +6,7 @@ import { MailModule } from './infrastructure/mail/mail.module';
 import { RedisModule } from './infrastructure/redis/redis.module';
 import { RustfsModule } from './infrastructure/rustfs/rustfs.module';
 import { AccessKeysModule } from './modules/access-keys/access-keys.module';
+import { AdminModule } from './modules/admin/admin.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BucketsModule } from './modules/buckets/buckets.module';
@@ -32,6 +33,7 @@ export class HealthController {
 		BucketsModule,
 		ObjectsModule,
 		AccessKeysModule,
+		AdminModule,
 	],
 	controllers: [HealthController],
 })

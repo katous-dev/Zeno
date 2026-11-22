@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type AdminSystemStatsDto,
   type ApiErrorResponse,
   type AuditLogDto,
   type ErrorCode,
   type PaginatedResponse,
+  type PlanDto,
+  type TenantSummaryDto,
   bucketDisplayNameSchema,
   createAccessKeySchema,
   createBucketSchema,
   folderPrefixSchema,
   initMultipartSchema,
   listAuditLogsQuerySchema,
+  listTenantsQuerySchema,
   loginSchema,
   objectKeySchema,
   registerSchema,
@@ -137,6 +141,59 @@ describe('shared validation schemas', () => {
     };
     expect(auditEntry.id).toBe('42');
     expect(listAuditLogsQuerySchema.parse({})).toEqual({ limit: 50 });
+    expect(listTenantsQuerySchema.parse({ cursor: '', limit: '20', search: '  ' })).toEqual({
+      cursor: undefined,
+      limit: 20,
+      search: undefined,
+    });
+    const samplePlan: PlanDto = {
+      id: '00000000-0000-4000-8000-000000000001',
+      code: 'free',
+      name: 'Free',
+      maxStorageBytes: 5_368_709_120,
+      maxBuckets: 3,
+      maxAccessKeys: 5,
+      maxFileSizeBytes: 1_073_741_824,
+      isActive: true,
+    };
+    const sampleStats: AdminSystemStatsDto = {
+      clusterHealthy: true,
+      rustfsHealthy: true,
+      redisHealthy: true,
+      totalUsedBytes: 0,
+      totalAllocatedQuotaBytes: 0,
+      totalEffectiveLimitBytes: 5_368_709_120,
+      totalBuckets: 0,
+      publicBuckets: 0,
+      totalTenants: 1,
+      activeTenants: 1,
+      suspendedTenants: 0,
+      pendingTenants: 0,
+      overQuotaTenants: 0,
+    };
+    const sampleTenant: TenantSummaryDto = {
+      id: '00000000-0000-4000-8000-000000000002',
+      email: 'alice@example.com',
+      fullName: 'Alice',
+      role: 'user',
+      status: 'active',
+      planId: samplePlan.id,
+      planCode: samplePlan.code,
+      planName: samplePlan.name,
+      customStorageBytes: null,
+      effectiveStorageLimitBytes: samplePlan.maxStorageBytes,
+      usedBytes: 0,
+      allocatedQuotaBytes: 0,
+      activeBucketCount: 0,
+      isOverQuota: false,
+      rustfsIamUser: 'u_12345678',
+      bucketPrefix: 'u12345678-',
+      iamProvisionedAt: '2026-11-22T00:00:00.000Z',
+      createdAt: '2026-11-22T00:00:00.000Z',
+      updatedAt: '2026-11-22T00:00:00.000Z',
+    };
+    expect(sampleStats.clusterHealthy).toBe(true);
+    expect(sampleTenant.planCode).toBe('free');
     expect(listAuditLogsQuerySchema.safeParse({ cursor: '123', limit: '25' }).success).toBe(true);
     expect(listAuditLogsQuerySchema.safeParse({ cursor: '0' }).success).toBe(false);
     expect(listAuditLogsQuerySchema.safeParse({ cursor: 'abc' }).success).toBe(false);
