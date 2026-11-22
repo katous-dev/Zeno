@@ -21,6 +21,7 @@
   --md-warning: #9a5b00;
   --md-warning-container: #ffdf9e;
   --md-error: #b3261e;
+  --md-on-error: #ffffff;
   --md-error-container: #f9dedc;
   --md-scrim: rgba(15, 23, 42, 0.32);
 }
@@ -44,6 +45,7 @@ html.dark {
   --md-warning: #fbbc04;
   --md-warning-container: #5c3a00;
   --md-error: #f2b8b5;
+  --md-on-error: #601410;
   --md-error-container: #8c1d18;
   --md-scrim: rgba(0, 0, 0, 0.56);
 }

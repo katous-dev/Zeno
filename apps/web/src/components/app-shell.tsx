@@ -3,6 +3,7 @@
 import {
   Boxes,
   Database,
+  FolderOpen,
   KeyRound,
   LayoutDashboard,
   ScrollText,
@@ -80,6 +81,7 @@ export function AppShell({
   const userNavItems: NavItem[] = [
     { href: '/overview', label: 'Overview', icon: LayoutDashboard },
     { href: '/buckets', label: 'Buckets', icon: Database, badge: bucketCount },
+    { href: '/browser', label: 'Object Browser', icon: FolderOpen },
     { href: '/access-keys', label: 'Access Keys', icon: KeyRound },
   ];
 
@@ -92,6 +94,12 @@ export function AppShell({
   function isActiveRoute(href: string): boolean {
     if (!pathname) {
       return false;
+    }
+    if (href === '/buckets') {
+      return pathname === '/buckets';
+    }
+    if (href === '/browser') {
+      return pathname === '/browser' || pathname.startsWith('/buckets/');
     }
     return pathname === href || pathname.startsWith(`${href}/`);
   }
