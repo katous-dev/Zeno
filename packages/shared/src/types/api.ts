@@ -36,3 +36,12 @@ export interface ApiErrorResponse {
     details?: Record<string, unknown>;
   };
 }
+
+export type UserRole = 'user' | 'super_admin';
+
+export interface AuthUser {
+  userId: string;
+  email: string;
+  role: UserRole;
+  bucketPrefix: string;
+}

@@ -1,8 +1,10 @@
 import { Controller, Get, Module } from '@nestjs/common';
 import { ConfigModule } from './config/env';
 import { DatabaseModule } from './infrastructure/database/database.module';
+import { MailModule } from './infrastructure/mail/mail.module';
 import { RedisModule } from './infrastructure/redis/redis.module';
 import { RustfsModule } from './infrastructure/rustfs/rustfs.module';
+import { AuthModule } from './modules/auth/auth.module';
 
 @Controller('api/health')
 export class HealthController {
@@ -13,7 +15,7 @@ export class HealthController {
 }
 
 @Module({
-  imports: [ConfigModule, DatabaseModule, RedisModule, RustfsModule],
+  imports: [ConfigModule, DatabaseModule, RedisModule, RustfsModule, MailModule, AuthModule],
   controllers: [HealthController],
 })
 export class AppModule {}

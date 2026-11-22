@@ -4,7 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
-import { loadEnv } from './config/env';
+import { type EnvConfig, loadEnv } from './config/env';
 
 export const PINO_REDACT_PATHS = [
   'req.headers.authorization',
@@ -25,10 +25,10 @@ export function buildFastifyAdapter(stream?: NodeJS.WritableStream): FastifyAdap
   });
 }
 
-export async function bootstrap(): Promise<NestFastifyApplication> {
-  const env = loadEnv();
-  const app = await NestFactory.create<NestFastifyApplication>(AppModule, buildFastifyAdapter());
-
+export async function configureFastifyApp(
+  app: NestFastifyApplication,
+  env: EnvConfig,
+): Promise<void> {
   await app.register(fastifyCookie);
   app.enableCors({
     origin: env.APP_URL,
@@ -36,6 +36,13 @@ export async function bootstrap(): Promise<NestFastifyApplication> {
   });
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.enableShutdownHooks();
+}
+
+export async function bootstrap(): Promise<NestFastifyApplication> {
+  const env = loadEnv();
+  const app = await NestFactory.create<NestFastifyApplication>(AppModule, buildFastifyAdapter());
+
+  await configureFastifyApp(app, env);
 
   await app.listen(env.PORT, '0.0.0.0');
   return app;
