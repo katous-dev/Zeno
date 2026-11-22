@@ -48,6 +48,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { M3Select } from '@/components/m3-select';
 import { SkeletonRow } from '@/components/skeleton-row';
 import { ApiClientError, apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
@@ -1054,23 +1055,23 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
                 <label htmlFor="bucket-switcher-select" className="sr-only">
                   Chuyển đổi Bucket
                 </label>
-                <select
+                <M3Select
                   id="bucket-switcher-select"
+                  ariaLabel="Chuyển đổi Bucket"
                   value={activeBucket?.rustfsBucketName ?? ''}
-                  onChange={(e) => {
-                    const next = e.target.value;
+                  options={buckets.map((b) => ({
+                    value: b.rustfsBucketName,
+                    label: b.rustfsBucketName,
+                    badge: b.isPublicRead ? 'Public' : 'Private',
+                  }))}
+                  onValueChange={(next) => {
                     if (next) {
                       router.push(`/buckets/${next}`);
                     }
                   }}
-                  className="md-input min-h-10 px-3 py-1.5 text-xs font-mono-tech"
-                >
-                  {buckets.map((b) => (
-                    <option key={b.id} value={b.rustfsBucketName}>
-                      {b.rustfsBucketName} ({b.isPublicRead ? 'Public' : 'Private'})
-                    </option>
-                  ))}
-                </select>
+                  mono={true}
+                  className="min-w-[230px]"
+                />
               </div>
             )}
           </div>

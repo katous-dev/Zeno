@@ -219,7 +219,9 @@ describe('Task 11: Overview Dashboard & Buckets Management UI', () => {
     fireEvent.change(nameInput, { target: { value: '192.168.1.1' } });
     expect(submitButton.disabled).toBe(true);
 
-    // Valid name: 'app-backups'
+    // Valid name: 'app-backups' + M3Select unit dropdown check
+    const unitSelectBtn = screen.getByLabelText('Đơn vị dung lượng');
+    expect(unitSelectBtn.getAttribute('aria-haspopup')).toBe('listbox');
     fireEvent.change(nameInput, { target: { value: 'app-backups' } });
     expect(screen.getByText('u1a2b3c4-app-backups')).toBeDefined();
     expect(submitButton.disabled).toBe(false);

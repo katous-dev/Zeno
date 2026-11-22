@@ -280,12 +280,10 @@ test.describe('RustFS Multi-Tenant Cloud Admin — Full-Stack MVP Acceptance (§
 			await expect(createKeyDialog).toBeVisible();
 
 			await createKeyDialog.locator('#create-key-name').fill('e2e-media-rw');
-			await createKeyDialog
-				.locator('#create-key-scope')
-				.selectOption('read_write');
-			await createKeyDialog
-				.locator('#create-key-bucket')
-				.selectOption({ label: rustfsBucketName });
+			await createKeyDialog.locator('#create-key-scope').click();
+			await page.getByRole('option', { name: 'Read & Write' }).click();
+			await createKeyDialog.locator('#create-key-bucket').click();
+			await page.getByRole('option', { name: rustfsBucketName }).click();
 			await createKeyDialog.getByRole('button', { name: 'Tạo khóa' }).click();
 
 			const secretDialog = page.locator('dialog[open]');

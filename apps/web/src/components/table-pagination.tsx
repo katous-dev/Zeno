@@ -2,6 +2,7 @@
 
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { M3Select } from './m3-select';
 
 export interface TablePaginationProps {
   currentPage: number;
@@ -99,19 +100,20 @@ export function TablePagination({
             <label htmlFor="table-page-size-select" className="text-[11px]">
               Số dòng mỗi trang
             </label>
-            <select
+            <M3Select
               id="table-page-size-select"
-              aria-label="Số dòng mỗi trang"
-              value={pageSize}
-              onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              className="md-input min-h-8 px-2.5 py-1 text-xs font-mono-tech tabular-nums"
-            >
-              {pageSizeOptions.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
+              ariaLabel="Số dòng mỗi trang"
+              value={String(pageSize)}
+              options={pageSizeOptions.map((opt) => ({
+                value: String(opt),
+                label: String(opt),
+              }))}
+              onValueChange={(val) => onPageSizeChange(Number(val))}
+              searchable={false}
+              mono={true}
+              size="sm"
+              className="w-20"
+            />
           </div>
         )}
       </div>

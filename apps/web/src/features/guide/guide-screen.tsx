@@ -18,6 +18,7 @@ import {
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CopyField } from '@/components/copy-field';
+import { M3Select } from '@/components/m3-select';
 import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 
@@ -288,18 +289,18 @@ S3_SECRET_ACCESS_KEY=your_secret_access_key`,
             <label htmlFor="guide-bucket-select" className="text-xs font-medium whitespace-nowrap">
               Chọn Bucket mẫu:
             </label>
-            <select
+            <M3Select
               id="guide-bucket-select"
               value={effectiveBucketName}
-              onChange={(e) => setSelectedBucketName(e.target.value)}
-              className="md-input min-h-10 px-3 py-2 text-xs font-mono-tech"
-            >
-              {buckets.map((bucket) => (
-                <option key={bucket.id} value={bucket.rustfsBucketName}>
-                  {bucket.rustfsBucketName} ({bucket.isPublicRead ? 'Public' : 'Private'})
-                </option>
-              ))}
-            </select>
+              options={buckets.map((bucket) => ({
+                value: bucket.rustfsBucketName,
+                label: bucket.rustfsBucketName,
+                badge: bucket.isPublicRead ? 'Public' : 'Private',
+              }))}
+              onValueChange={setSelectedBucketName}
+              mono={true}
+              className="min-w-[240px]"
+            />
           </div>
         )}
       </div>

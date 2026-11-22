@@ -140,7 +140,9 @@ describe('TablePagination & Integration Guide Screen', () => {
     expect(onPageChange).toHaveBeenCalledWith(3);
 
     const sizeSelect = screen.getByLabelText('Số dòng mỗi trang');
-    fireEvent.change(sizeSelect, { target: { value: '20' } });
+    expect(sizeSelect.getAttribute('aria-haspopup')).toBe('listbox');
+    fireEvent.click(sizeSelect);
+    fireEvent.click(screen.getByRole('option', { name: '20' }));
     expect(onPageSizeChange).toHaveBeenCalledWith(20);
   });
 

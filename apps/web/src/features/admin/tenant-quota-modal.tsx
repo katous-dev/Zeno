@@ -8,6 +8,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
+import { M3Select } from '@/components/m3-select';
 import { M3Dialog } from '@/features/buckets/m3-dialog';
 import {
   type QuotaUnit,
@@ -171,29 +172,28 @@ export function TenantQuotaModal({ open, onClose, tenant, plans }: TenantQuotaMo
           <label htmlFor="tenant-plan-select" className="block text-xs font-medium">
             Gói dịch vụ (Subscription Plan)
           </label>
-          <select
+          <M3Select
             id="tenant-plan-select"
             name="planId"
             value={selectedPlanId}
-            onChange={(e) => {
-              setSelectedPlanId(e.target.value);
+            options={[
+              ...(!hasCurrentPlanInList
+                ? [{ value: tenant.planId, label: `${tenant.planName} (hiện tại)` }]
+                : []),
+              ...plans.map((plan) => ({
+                value: plan.id,
+                label: `${plan.name} — ${formatBytes(plan.maxStorageBytes)} (${plan.maxBuckets} buckets)`,
+              })),
+            ]}
+            onValueChange={(next) => {
+              setSelectedPlanId(next);
               if (serverError) {
                 setServerError(null);
               }
             }}
-            className="md-input w-full min-h-11 px-3 py-2 text-xs"
-          >
-            {!hasCurrentPlanInList && (
-              <option value={tenant.planId}>
-                {tenant.planName} (hiện tại)
-              </option>
-            )}
-            {plans.map((plan) => (
-              <option key={plan.id} value={plan.id}>
-                {plan.name} — {formatBytes(plan.maxStorageBytes)} ({plan.maxBuckets} buckets)
-              </option>
-            ))}
-          </select>
+            searchable={false}
+            className="w-full"
+          />
         </div>
 
         <div className="space-y-2.5">
@@ -241,15 +241,19 @@ export function TenantQuotaModal({ open, onClose, tenant, plans }: TenantQuotaMo
                 <label htmlFor="tenant-custom-quota-unit" className="sr-only">
                   Đơn vị dung lượng tùy chỉnh
                 </label>
-                <select
+                <M3Select<QuotaUnit>
                   id="tenant-custom-quota-unit"
+                  ariaLabel="Đơn vị dung lượng tùy chỉnh"
                   value={customUnit}
-                  onChange={(e) => setCustomUnit(e.target.value as QuotaUnit)}
-                  className="md-input min-h-11 px-3 py-2 text-xs font-mono-tech"
-                >
-                  <option value="GB">GB</option>
-                  <option value="MB">MB</option>
-                </select>
+                  options={[
+                    { value: 'GB', label: 'GB' },
+                    { value: 'MB', label: 'MB' },
+                  ]}
+                  onValueChange={setCustomUnit}
+                  searchable={false}
+                  mono={true}
+                  className="w-24 shrink-0"
+                />
               </div>
               {customError && (
                 <p

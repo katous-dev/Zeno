@@ -9,6 +9,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, KeyRound, Loader2, ShieldCheck } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { M3Select } from '@/components/m3-select';
 import { M3Dialog } from '@/features/buckets/m3-dialog';
 import { ApiClientError, apiFetch } from '@/lib/api-client';
 
@@ -224,46 +225,49 @@ export function CreateKeyModal({ open, onClose, buckets, onCreated }: CreateKeyM
             <label htmlFor="create-key-scope" className="block text-xs font-medium">
               Quyền hạn
             </label>
-            <select
+            <M3Select<AccessKeyScope>
               id="create-key-scope"
               name="scope"
               value={scope}
-              onChange={(e) => {
-                setScope(e.target.value as AccessKeyScope);
+              options={[
+                { value: 'read_write', label: 'Read & Write', description: 'Đọc và ghi đối tượng' },
+                { value: 'read_only', label: 'Read Only', description: 'Chỉ đọc đối tượng' },
+                { value: 'write_only', label: 'Write Only', description: 'Chỉ tải lên đối tượng' },
+              ]}
+              onValueChange={(next) => {
+                setScope(next);
                 markInputChanged();
               }}
-              className="md-input w-full min-h-11 px-3 py-2 text-xs"
-            >
-              <option value="read_write">Read &amp; Write</option>
-              <option value="read_only">Read Only</option>
-              <option value="write_only">Write Only</option>
-            </select>
+              searchable={false}
+              className="w-full"
+            />
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor="create-key-expiry" className="block text-xs font-medium">
               Thời hạn hiệu lực
             </label>
-            <select
+            <M3Select<ExpiryPreset>
               id="create-key-expiry"
               name="expiryPreset"
               value={expiryPreset}
-              onChange={(e) => {
-                const next = e.target.value as ExpiryPreset;
+              options={[
+                { value: '30d', label: '30 ngày' },
+                { value: '90d', label: '90 ngày' },
+                { value: '365d', label: '1 năm' },
+                { value: 'none', label: 'Không hết hạn' },
+                { value: 'custom', label: 'Tùy chỉnh...' },
+              ]}
+              onValueChange={(next) => {
                 setExpiryPreset(next);
                 if (next === '30d' || next === '90d' || next === '365d') {
                   setPresetIsoValue(computePresetIso(next));
                 }
                 markInputChanged();
               }}
-              className="md-input w-full min-h-11 px-3 py-2 text-xs"
-            >
-              <option value="30d">30 ngày</option>
-              <option value="90d">90 ngày</option>
-              <option value="365d">1 năm</option>
-              <option value="none">Không hết hạn</option>
-              <option value="custom">Tùy chỉnh...</option>
-            </select>
+              searchable={false}
+              className="w-full"
+            />
           </div>
         </div>
 
@@ -302,23 +306,26 @@ export function CreateKeyModal({ open, onClose, buckets, onCreated }: CreateKeyM
           <label htmlFor="create-key-bucket" className="block text-xs font-medium">
             Giới hạn Bucket (Session Policy)
           </label>
-          <select
+          <M3Select
             id="create-key-bucket"
             name="bucketId"
             value={bucketId}
-            onChange={(e) => {
-              setBucketId(e.target.value);
+            options={[
+              { value: '', label: 'Tất cả bucket của tôi' },
+              ...buckets.map((bucket) => ({
+                value: bucket.id,
+                label: bucket.rustfsBucketName,
+                badge: bucket.isPublicRead ? 'Public' : 'Private',
+              })),
+            ]}
+            onValueChange={(next) => {
+              setBucketId(next);
               markInputChanged();
             }}
-            className="md-input w-full min-h-11 px-3 py-2 text-xs font-mono-tech"
-          >
-            <option value="">Tất cả bucket của tôi</option>
-            {buckets.map((bucket) => (
-              <option key={bucket.id} value={bucket.id}>
-                {bucket.rustfsBucketName}
-              </option>
-            ))}
-          </select>
+            searchPlaceholder="Tìm tên bucket..."
+            mono={true}
+            className="w-full"
+          />
         </div>
 
         <div

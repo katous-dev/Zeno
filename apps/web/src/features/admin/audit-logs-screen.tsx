@@ -4,6 +4,7 @@ import type { AuditLogDto, PaginatedResponse } from '@rustfs-cloud/shared';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { AlertCircle, Filter, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { M3Select } from '@/components/m3-select';
 import { SkeletonRow } from '@/components/skeleton-row';
 import { TablePagination } from '@/components/table-pagination';
 import { apiFetch } from '@/lib/api-client';
@@ -144,18 +145,17 @@ export function AuditLogsScreen() {
             <label htmlFor="audit-action-filter" className="sr-only">
               Lọc theo hành động
             </label>
-            <select
+            <M3Select
               id="audit-action-filter"
+              ariaLabel="Lọc theo hành động"
               value={selectedAction}
-              onChange={(e) => setSelectedAction(e.target.value)}
-              className="md-input min-h-10 px-3 py-2 text-xs font-mono-tech"
-            >
-              {AUDIT_ACTION_OPTIONS.map((opt) => (
-                <option key={opt.value || 'all'} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              options={AUDIT_ACTION_OPTIONS}
+              onValueChange={setSelectedAction}
+              searchable={true}
+              searchPlaceholder="Tìm mã hành động..."
+              mono={true}
+              className="min-w-[230px]"
+            />
           </div>
 
           {selectedAction === '__custom__' && (

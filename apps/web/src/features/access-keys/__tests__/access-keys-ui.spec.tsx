@@ -644,7 +644,9 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     );
 
     const planSelect = await screen.findByLabelText(/Gói dịch vụ/i);
-    fireEvent.change(planSelect, { target: { value: '55555555-5555-4555-8555-555555555555' } });
+    expect(planSelect.getAttribute('aria-haspopup')).toBe('listbox');
+    fireEvent.click(planSelect);
+    fireEvent.click(screen.getByRole('option', { name: /Pro —/i }));
 
     const customQuotaToggle = screen.getByLabelText(/Ghi đè dung lượng tùy chỉnh/i);
     fireEvent.click(customQuotaToggle);
@@ -699,10 +701,13 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     expect(screen.queryByText('#102')).toBeNull();
     expect(seenAuditUrls.some((u) => u.includes('cursor=102'))).toBe(true);
 
-    // Filter by action=key.create
+    // Filter by action=key.create via searchable M3Select
     const actionSelect = screen.getByLabelText(/Lọc theo hành động/i);
     await act(async () => {
-      fireEvent.change(actionSelect, { target: { value: 'key.create' } });
+      fireEvent.click(actionSelect);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('option', { name: 'key.create' }));
     });
     await waitFor(() => {
       expect(seenAuditUrls.some((u) => u.includes('action=key.create'))).toBe(true);

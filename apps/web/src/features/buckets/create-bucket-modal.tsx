@@ -8,6 +8,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, ShieldCheck } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { M3Select } from '@/components/m3-select';
 import { ApiClientError, apiFetch } from '@/lib/api-client';
 import { formatBytes } from '@/lib/formatters';
 import { M3Dialog } from './m3-dialog';
@@ -241,15 +242,19 @@ export function CreateBucketModal({
             <label htmlFor="create-bucket-quota-unit" className="sr-only">
               Đơn vị dung lượng
             </label>
-            <select
+            <M3Select<QuotaUnit>
               id="create-bucket-quota-unit"
+              ariaLabel="Đơn vị dung lượng"
               value={quotaUnit}
-              onChange={(e) => setQuotaUnit(e.target.value as QuotaUnit)}
-              className="md-input min-h-11 px-3 py-2 text-xs font-mono-tech"
-            >
-              <option value="GB">GB</option>
-              <option value="MB">MB</option>
-            </select>
+              options={[
+                { value: 'GB', label: 'GB' },
+                { value: 'MB', label: 'MB' },
+              ]}
+              onValueChange={setQuotaUnit}
+              searchable={false}
+              mono={true}
+              className="w-24 shrink-0"
+            />
           </div>
 
           {quotaError && (
