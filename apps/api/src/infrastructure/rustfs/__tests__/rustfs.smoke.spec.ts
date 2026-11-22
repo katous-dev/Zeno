@@ -457,8 +457,13 @@ describe('RustFS 1.0.4 live integration smoke test', () => {
       const anonBlocked = await fetch(`${ENDPOINT}/${TENANT_BUCKET}/banners/hero.bin`);
       expect(anonBlocked.status).toBe(403);
 
-      // 9. Verify getBucketUsage reports non-zero bytes & object count
-      const usage = await adminService.getBucketUsage(TENANT_BUCKET);
+      // 9. Verify getBucketUsage reports non-zero bytes & object count (poll for scanner convergence)
+      let usage = await adminService.getBucketUsage(TENANT_BUCKET);
+      const usageDeadline = Date.now() + 8_000;
+      while (usage.usedBytes < 1536 && Date.now() < usageDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        usage = await adminService.getBucketUsage(TENANT_BUCKET);
+      }
       expect(usage.usedBytes).toBeGreaterThanOrEqual(1536);
       expect(usage.objectCount).toBeGreaterThanOrEqual(2);
 
