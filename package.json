@@ -9,6 +9,9 @@
   "scripts": {
     "infra:up": "docker compose -f infra/docker-compose.dev.yml up -d",
     "infra:down": "docker compose -f infra/docker-compose.dev.yml down",
+    "db:migrate": "pnpm --filter @rustfs-cloud/api db:migrate",
+    "db:seed": "pnpm --filter @rustfs-cloud/api db:seed",
+    "db:setup": "pnpm --filter @rustfs-cloud/api db:migrate && pnpm --filter @rustfs-cloud/api db:seed",
     "dev": "turbo run dev",
     "build": "turbo run build",
     "test": "turbo run test",
