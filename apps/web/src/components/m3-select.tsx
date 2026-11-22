@@ -192,6 +192,7 @@ export function M3Select<V extends string = string>({
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
+        event.stopImmediatePropagation();
         closeMenu(true);
       }
     }

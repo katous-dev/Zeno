@@ -3,7 +3,7 @@
 import type { AuditLogDto, PaginatedResponse } from '@rustfs-cloud/shared';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { AlertCircle, Filter, RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { M3Select } from '@/components/m3-select';
 import { SkeletonRow } from '@/components/skeleton-row';
 import { TablePagination } from '@/components/table-pagination';
@@ -61,6 +61,8 @@ export function AuditLogsScreen() {
   const [customAction, setCustomAction] = useState('');
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
+  const [isAdvancingPage, setIsAdvancingPage] = useState(false);
+  const nextPagePromiseRef = useRef<ReturnType<typeof auditQuery.fetchNextPage> | null>(null);
 
   const effectiveAction =
     selectedAction === '__custom__' ? customAction.trim().slice(0, 64) : selectedAction;
@@ -68,6 +70,8 @@ export function AuditLogsScreen() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset to page 1 when filter, search, or page size changes
   useEffect(() => {
+    nextPagePromiseRef.current = null;
+    setIsAdvancingPage(false);
     setCurrentPage(1);
   }, [effectiveAction, trimmedSearch, pageSize]);
 
@@ -123,6 +127,19 @@ export function AuditLogsScreen() {
   const priorServerCount = isClientFiltered
     ? (safePage - 1) * pageSize
     : pages.slice(0, safePage - 1).reduce((sum, p) => sum + p.data.length, 0);
+
+  function ensureNextAuditPage() {
+    if (nextPagePromiseRef.current) {
+      return nextPagePromiseRef.current;
+    }
+    const req = auditQuery.fetchNextPage().finally(() => {
+      if (nextPagePromiseRef.current === req) {
+        nextPagePromiseRef.current = null;
+      }
+    });
+    nextPagePromiseRef.current = req;
+    return req;
+  }
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto min-w-0">
@@ -298,28 +315,33 @@ export function AuditLogsScreen() {
             rangeStartOverride={displayedEntries.length > 0 ? priorServerCount + 1 : 0}
             rangeEndOverride={priorServerCount + displayedEntries.length}
             hasMoreServerPages={auditQuery.hasNextPage}
-            isLoadingNextPage={auditQuery.isFetchingNextPage}
+            isLoadingNextPage={isAdvancingPage}
             onPageChange={setCurrentPage}
             onPageSizeChange={(nextSize) => {
               setPageSize(nextSize);
               setCurrentPage(1);
             }}
             onLoadNextServerPage={() => {
-              if (auditQuery.isFetchingNextPage) {
+              if (isAdvancingPage) {
                 return;
               }
-              void auditQuery.fetchNextPage().then((res) => {
-                if (!isClientFiltered) {
-                  const nextCount = res.data?.pages.length ?? pages.length;
-                  setCurrentPage(nextCount);
-                } else {
-                  setCurrentPage((prev) => prev + 1);
-                }
-              });
+              setIsAdvancingPage(true);
+              void ensureNextAuditPage()
+                .then((res) => {
+                  if (!isClientFiltered) {
+                    const nextCount = res.data?.pages.length ?? pages.length;
+                    setCurrentPage(nextCount);
+                  } else {
+                    setCurrentPage((prev) => prev + 1);
+                  }
+                })
+                .finally(() => {
+                  setIsAdvancingPage(false);
+                });
             }}
             onPrefetchNextServerPage={() => {
               if (auditQuery.hasNextPage && !auditQuery.isFetchingNextPage) {
-                void auditQuery.fetchNextPage();
+                void ensureNextAuditPage();
               }
             }}
           />

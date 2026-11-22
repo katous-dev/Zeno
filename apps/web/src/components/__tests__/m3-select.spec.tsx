@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { M3Dialog } from '@/features/buckets/m3-dialog';
 import { M3Select, type M3SelectOption } from '../m3-select';
 
 const SHORT_OPTIONS: M3SelectOption[] = [
@@ -135,5 +136,27 @@ describe('M3Select Material Design 3 Dropdown', () => {
     // Scrolling inside listbox must NOT close the menu
     fireEvent.scroll(listbox);
     expect(screen.getByRole('listbox')).toBeDefined();
+  });
+
+  it('pressing Escape while M3Select is open inside M3Dialog closes only the dropdown, not the dialog', () => {
+    const onDialogClose = vi.fn();
+    render(
+      <M3Dialog open={true} onClose={onDialogClose} title="Tạo Access Key">
+        <M3Select
+          ariaLabel="Quyền hạn trong hộp thoại"
+          value="read_write"
+          options={SHORT_OPTIONS}
+          onValueChange={vi.fn()}
+        />
+      </M3Dialog>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Quyền hạn trong hộp thoại' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeDefined();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(onDialogClose).not.toHaveBeenCalled();
   });
 });

@@ -12,7 +12,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { QuotaBar } from '@/components/quota-bar';
 import { SkeletonRow } from '@/components/skeleton-row';
 import { TablePagination } from '@/components/table-pagination';
@@ -177,11 +177,15 @@ export function TenantsScreen() {
   const [statusTarget, setStatusTarget] = useState<TenantSummaryDto | null>(null);
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
+  const [isAdvancingPage, setIsAdvancingPage] = useState(false);
+  const nextPagePromiseRef = useRef<ReturnType<typeof tenantsQuery.fetchNextPage> | null>(null);
 
   const trimmedSearch = searchQuery.trim();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset to page 1 when search or page size changes
   useEffect(() => {
+    nextPagePromiseRef.current = null;
+    setIsAdvancingPage(false);
     setCurrentPage(1);
   }, [trimmedSearch, pageSize]);
 
@@ -216,6 +220,19 @@ export function TenantsScreen() {
   const totalLoadedTenants = pages.reduce((sum, p) => sum + p.data.length, 0);
   const priorTenantsCount = pages.slice(0, safePage - 1).reduce((sum, p) => sum + p.data.length, 0);
   const plans = plansQuery.data ?? [];
+
+  function ensureNextTenantsPage() {
+    if (nextPagePromiseRef.current) {
+      return nextPagePromiseRef.current;
+    }
+    const req = tenantsQuery.fetchNextPage().finally(() => {
+      if (nextPagePromiseRef.current === req) {
+        nextPagePromiseRef.current = null;
+      }
+    });
+    nextPagePromiseRef.current = req;
+    return req;
+  }
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto min-w-0">
@@ -434,24 +451,29 @@ export function TenantsScreen() {
             rangeStartOverride={tenants.length > 0 ? priorTenantsCount + 1 : 0}
             rangeEndOverride={priorTenantsCount + tenants.length}
             hasMoreServerPages={tenantsQuery.hasNextPage}
-            isLoadingNextPage={tenantsQuery.isFetchingNextPage}
+            isLoadingNextPage={isAdvancingPage}
             onPageChange={setCurrentPage}
             onPageSizeChange={(nextSize) => {
               setPageSize(nextSize);
               setCurrentPage(1);
             }}
             onLoadNextServerPage={() => {
-              if (tenantsQuery.isFetchingNextPage) {
+              if (isAdvancingPage) {
                 return;
               }
-              void tenantsQuery.fetchNextPage().then((res) => {
-                const nextCount = res.data?.pages.length ?? pages.length;
-                setCurrentPage(nextCount);
-              });
+              setIsAdvancingPage(true);
+              void ensureNextTenantsPage()
+                .then((res) => {
+                  const nextCount = res.data?.pages.length ?? pages.length;
+                  setCurrentPage(nextCount);
+                })
+                .finally(() => {
+                  setIsAdvancingPage(false);
+                });
             }}
             onPrefetchNextServerPage={() => {
               if (tenantsQuery.hasNextPage && !tenantsQuery.isFetchingNextPage) {
-                void tenantsQuery.fetchNextPage();
+                void ensureNextTenantsPage();
               }
             }}
           />

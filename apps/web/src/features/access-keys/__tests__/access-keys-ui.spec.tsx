@@ -842,10 +842,45 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     expect(await screen.findByText('Super Admin')).toBeDefined();
     expect(screen.queryByText('Tenant One')).toBeNull();
 
-    // Advance to Page 2 of tenants (replaces Page 1 rows)
+    // Advance to Page 2 of tenants via real mouseEnter (prefetch) -> click while cursor request is still in-flight!
+    let resolvePage2!: (res: Response) => void;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('cursor=tenant-cursor-1')) {
+        seenTenantUrls.push(url);
+        return new Promise<Response>((resolve) => {
+          resolvePage2 = resolve;
+        });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    const nextPageBtn = screen.getByRole('button', { name: 'Trang sau' }) as HTMLButtonElement;
+    // 1) Hover triggers silent prefetch — button must NOT become disabled even after TanStack Query flips isFetchingNextPage!
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+      fireEvent.mouseEnter(nextPageBtn);
+      await new Promise((r) => setTimeout(r, 15));
     });
+    expect(nextPageBtn.disabled).toBe(false);
+
+    // 2) User clicks while the prefetched cursor request is still in-flight
+    await act(async () => {
+      fireEvent.click(nextPageBtn);
+    });
+    expect(seenTenantUrls.filter((u) => u.includes('cursor=tenant-cursor-1'))).toHaveLength(1);
+
+    // 3) Once in-flight prefetch resolves, screen automatically advances to Page 2
+    await act(async () => {
+      resolvePage2(
+        jsonResponse(200, {
+          data: [suspendedCustomTenant],
+          nextCursor: null,
+        }),
+      );
+    });
+    globalThis.fetch = origFetch;
+
     expect(await screen.findByText('Tenant One')).toBeDefined();
     expect(screen.queryByText('Super Admin')).toBeNull();
     expect(seenTenantUrls.some((u) => u.includes('cursor=tenant-cursor-1'))).toBe(true);
