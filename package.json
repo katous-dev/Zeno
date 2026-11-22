@@ -14,7 +14,7 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
-    "test:e2e": "playwright test",
+    "test:e2e": "pnpm --filter @rustfs-cloud/shared build && playwright test",
     "prod:up": "docker compose -f infra/docker-compose.prod.yml --env-file .env.prod up -d --build",
     "prod:down": "docker compose -f infra/docker-compose.prod.yml down"
   },

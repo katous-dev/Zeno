@@ -72,6 +72,11 @@ class SecurityTestController {
   throwUnknownError() {
     throw new Error('pg internal connection detail leaked');
   }
+
+  @Get('client-ip')
+  getClientIp(@Req() req: FastifyRequest) {
+    return { ip: req.ip };
+  }
 }
 
 describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
@@ -126,6 +131,42 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
     expect(logBuffer).not.toContain('$argon2id$v=19$supersecret');
     expect(logBuffer).not.toContain('RFSK_SECRET_VALUE');
     expect(logBuffer).not.toContain('raw-refresh-token-value');
+  });
+
+  it('resolves req.ip from X-Forwarded-For when arriving via loopback or private Docker proxy', async () => {
+    const loopbackProxyRes = await app.inject({
+      method: 'GET',
+      url: '/api/test/client-ip',
+      remoteAddress: '127.0.0.1',
+      headers: {
+        'x-forwarded-for': '198.51.100.42',
+      },
+    });
+    expect(loopbackProxyRes.statusCode).toBe(200);
+    expect(loopbackProxyRes.json()).toEqual({ ip: '198.51.100.42' });
+
+    const dockerBridgeProxyRes = await app.inject({
+      method: 'GET',
+      url: '/api/test/client-ip',
+      remoteAddress: '172.18.0.5',
+      headers: {
+        'x-forwarded-for': '203.0.113.77, 172.18.0.5',
+      },
+    });
+    expect(dockerBridgeProxyRes.statusCode).toBe(200);
+    expect(dockerBridgeProxyRes.json()).toEqual({ ip: '203.0.113.77' });
+
+    // Untrusted public peer cannot spoof X-Forwarded-For
+    const untrustedPeerRes = await app.inject({
+      method: 'GET',
+      url: '/api/test/client-ip',
+      remoteAddress: '203.0.113.99',
+      headers: {
+        'x-forwarded-for': '198.51.100.1',
+      },
+    });
+    expect(untrustedPeerRes.statusCode).toBe(200);
+    expect(untrustedPeerRes.json()).toEqual({ ip: '203.0.113.99' });
   });
 
   it('maps AppError, ZodError, HttpException, and unknown Error to ApiErrorResponse without leaking internals', async () => {

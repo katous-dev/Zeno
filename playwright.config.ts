@@ -25,7 +25,7 @@ export default defineConfig({
 	webServer: [
 		{
 			command:
-				'pnpm --filter @rustfs-cloud/shared build && pnpm --filter @rustfs-cloud/api build && pnpm --filter @rustfs-cloud/api db:migrate && pnpm --filter @rustfs-cloud/api db:seed && pnpm --filter @rustfs-cloud/api start',
+				'pnpm --filter @rustfs-cloud/api build && pnpm --filter @rustfs-cloud/api db:migrate && pnpm --filter @rustfs-cloud/api db:seed && pnpm --filter @rustfs-cloud/api start',
 			url: 'http://localhost:4000/api/health',
 			reuseExistingServer: !process.env.CI,
 			timeout: 120_000,
@@ -59,8 +59,7 @@ export default defineConfig({
 			},
 		},
 		{
-			command:
-				'pnpm --filter @rustfs-cloud/shared build && pnpm --filter @rustfs-cloud/web dev',
+			command: 'pnpm --filter @rustfs-cloud/web dev',
 			url: 'http://localhost:3000/login',
 			reuseExistingServer: !process.env.CI,
 			timeout: 120_000,
