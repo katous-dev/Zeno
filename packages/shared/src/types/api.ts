@@ -1,3 +1,8 @@
+import type {
+	AccessKeyScope,
+	AccessKeyStatus,
+} from '../validation/access-key.schema';
+
 export const ERROR_CODES = [
 	'VALIDATION_ERROR',
 	'UNAUTHORIZED',
@@ -120,4 +125,23 @@ export interface InitMultipartResponseDto {
 export interface SignPartResponseDto {
 	url: string;
 	expectedContentLength: number;
+}
+
+export interface AccessKeyDto {
+	id: string;
+	userId: string;
+	bucketId: string | null;
+	name: string;
+	accessKeyId: string;
+	scope: AccessKeyScope;
+	status: AccessKeyStatus;
+	expiresAt: string | null;
+	lastUsedAt: string | null;
+	revokedAt: string | null;
+	createdAt: string;
+}
+
+export interface CreateAccessKeyResponseDto {
+	key: AccessKeyDto;
+	secretAccessKey: string;
 }
