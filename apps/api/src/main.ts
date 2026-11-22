@@ -33,6 +33,8 @@ export async function configureFastifyApp(
   app.enableCors({
     origin: env.APP_URL,
     credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
   });
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.enableShutdownHooks();

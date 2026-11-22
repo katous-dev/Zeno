@@ -19,7 +19,7 @@ import { AppModule } from '../../app.module';
 import { loadEnv } from '../../config/env';
 import { PG_POOL } from '../../infrastructure/database/database.module';
 import { RedisService } from '../../infrastructure/redis/redis.service';
-import { buildFastifyAdapter } from '../../main';
+import { buildFastifyAdapter, configureFastifyApp } from '../../main';
 import { AppError } from '../errors/app.error';
 import { GlobalExceptionFilter } from '../filters/global-exception.filter';
 
@@ -200,12 +200,13 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
     expect(await redis.get(key)).toBeNull();
   });
 
-  it('boots AppModule with DatabaseModule and RedisModule and cleanly closes pools on shutdown', async () => {
+  it('boots AppModule with DatabaseModule and RedisModule, enables PATCH/DELETE CORS preflight, and cleanly closes pools on shutdown', async () => {
     const fullModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
     const fullApp = fullModule.createNestApplication<NestFastifyApplication>(buildFastifyAdapter());
-    fullApp.enableShutdownHooks();
+    const env = loadEnv();
+    await configureFastifyApp(fullApp, env);
     await fullApp.init();
     await fullApp.getHttpAdapter().getInstance().ready();
 
@@ -216,6 +217,20 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
     const healthRes = await fullApp.inject({ method: 'GET', url: '/api/health' });
     expect(healthRes.statusCode).toBe(200);
     expect(healthRes.json()).toEqual({ status: 'ok' });
+
+    const preflightRes = await fullApp.inject({
+      method: 'OPTIONS',
+      url: '/api/buckets/test-id/public-access',
+      headers: {
+        origin: env.APP_URL,
+        'access-control-request-method': 'PATCH',
+        'access-control-request-headers': 'content-type,authorization',
+      },
+    });
+    expect(preflightRes.statusCode).toBe(204);
+    expect(preflightRes.headers['access-control-allow-origin']).toBe(env.APP_URL);
+    expect(preflightRes.headers['access-control-allow-methods']).toContain('PATCH');
+    expect(preflightRes.headers['access-control-allow-methods']).toContain('DELETE');
 
     await fullApp.close();
   });

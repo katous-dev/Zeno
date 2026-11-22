@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -14,7 +15,14 @@ export async function runMigrations(): Promise<void> {
 
   try {
     const db = drizzle(pool);
-    const migrationsFolder = resolve(__dirname, './migrations');
+    const localMigrations = resolve(__dirname, './migrations');
+    const fallbackSrcMigrations = resolve(
+      __dirname,
+      '../../../src/infrastructure/database/migrations',
+    );
+    const migrationsFolder = existsSync(localMigrations)
+      ? localMigrations
+      : fallbackSrcMigrations;
     await migrate(db, { migrationsFolder });
   } finally {
     await pool.end();
