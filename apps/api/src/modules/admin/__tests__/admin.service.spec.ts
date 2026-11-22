@@ -820,6 +820,63 @@ describe('AdminModule, 3-Layer Suspend, Quota Downgrade & Housekeeping Cron', ()
 			bEmptyTight?.quotaBytes,
 		);
 
+		// 5b) Multi-bucket Scenario 1 (clamped isOverQuota = true) -> Scenario 2 recovery with autoRebalance: false
+		await app.inject({
+			method: 'PATCH',
+			url: `/api/admin/tenants/${tenant.id}/quota`,
+			headers: { authorization: `Bearer ${adminToken}` },
+			payload: { customStorageBytes: 20 * GiB },
+		});
+
+		const recoveryLimit = Math.floor(30.2 * GiB);
+		const recoveryCalls = new Map<string, number>();
+		vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockImplementation(
+			async (bucketName, quotaBytes) => {
+				const committedUser = await db.query.users.findFirst({
+					where: eq(users.id, tenant.id),
+				});
+				expect(committedUser?.isOverQuota).toBe(true);
+				recoveryCalls.set(bucketName, quotaBytes);
+			},
+		);
+
+		const multiRecoverRes = await app.inject({
+			method: 'PATCH',
+			url: `/api/admin/tenants/${tenant.id}/quota`,
+			headers: { authorization: `Bearer ${adminToken}` },
+			payload: { customStorageBytes: recoveryLimit, autoRebalance: false },
+		});
+		expect(multiRecoverRes.statusCode, multiRecoverRes.body).toBe(200);
+		const multiRecoverDto = multiRecoverRes.json() as TenantSummaryDto;
+		expect(multiRecoverDto.isOverQuota).toBe(false);
+		expect(multiRecoverDto.allocatedQuotaBytes).toBeLessThanOrEqual(
+			recoveryLimit,
+		);
+		expect(recoveryCalls.size).toBe(3);
+
+		const b1Rec = await db.query.buckets.findFirst({
+			where: eq(buckets.id, b1.id),
+		});
+		const b2Rec = await db.query.buckets.findFirst({
+			where: eq(buckets.id, b2.id),
+		});
+		const bEmptyRec = await db.query.buckets.findFirst({
+			where: eq(buckets.id, bEmpty.id),
+		});
+		expect(b1Rec?.quotaBytes).toBeGreaterThanOrEqual(18 * GiB);
+		expect(b2Rec?.quotaBytes).toBeGreaterThanOrEqual(12 * GiB);
+		expect(bEmptyRec?.quotaBytes).toBeGreaterThanOrEqual(1);
+		expect(
+			(b1Rec?.quotaBytes ?? 0) +
+				(b2Rec?.quotaBytes ?? 0) +
+				(bEmptyRec?.quotaBytes ?? 0),
+		).toBeLessThanOrEqual(recoveryLimit);
+		expect(recoveryCalls.get(b1.rustfsBucketName)).toBe(b1Rec?.quotaBytes);
+		expect(recoveryCalls.get(b2.rustfsBucketName)).toBe(b2Rec?.quotaBytes);
+		expect(recoveryCalls.get(bEmpty.rustfsBucketName)).toBe(
+			bEmptyRec?.quotaBytes,
+		);
+
 		// 6) Live RustFS 1.0.4 end-to-end Scenario 1 clamp + customStorageBytes: null upgrade restoration
 		vi.restoreAllMocks();
 		const liveTenant = await createTestUser(proPlan.id, {
@@ -906,7 +963,61 @@ describe('AdminModule, 3-Layer Suspend, Quota Downgrade & Housekeeping Cron', ()
 				4096,
 			);
 
-			// Clear customStorageBytes override (null -> falls back to proPlan 100 GiB) -> restores Hard Quota & PutObject
+			// Scenario 1 (clamped isOverQuota = true) -> updateTenantQuota(totalUsed <= newEffectiveLimit < totalAllocated, autoRebalance: false)
+			// Must proportionally shrink SUM(buckets.quotaBytes) <= 16 KiB, sync RustFS Hard Quota so uploads within 16 KiB succeed,
+			// never restore old 64 KiB quota onto RustFS, and clear isOverQuota = false
+			const liveRecoveryRes = await app.inject({
+				method: 'PATCH',
+				url: `/api/admin/tenants/${liveTenant.id}/quota`,
+				headers: { authorization: `Bearer ${adminToken}` },
+				payload: { customStorageBytes: 16 * 1024, autoRebalance: false },
+			});
+			expect(liveRecoveryRes.statusCode, liveRecoveryRes.body).toBe(200);
+			const recoveredDto = liveRecoveryRes.json() as TenantSummaryDto;
+			expect(recoveredDto.isOverQuota).toBe(false);
+			expect(recoveredDto.effectiveStorageLimitBytes).toBe(16 * 1024);
+			expect(recoveredDto.allocatedQuotaBytes).toBe(16 * 1024);
+
+			const liveBucketAfterRecovery = await db.query.buckets.findFirst({
+				where: eq(buckets.id, liveBucket.id),
+			});
+			expect(liveBucketAfterRecovery?.quotaBytes).toBe(16 * 1024);
+
+			// Upload within the newly unlocked 16 KiB headroom must succeed (200 OK)
+			const putWithinRecoveredHeadroom = await liveS3.send(
+				new PutObjectCommand({
+					Bucket: liveBucket.rustfsBucketName,
+					Key: 'headroom-ok.bin',
+					Body: Buffer.alloc(2048, 'h'),
+				}),
+			);
+			expect(putWithinRecoveredHeadroom.$metadata.httpStatusCode).toBe(200);
+
+			// Upload exceeding 16 KiB (but below old 64 KiB) must be blocked, proving 64 KiB was NOT restored onto RustFS
+			let exceedShrunkCapErr: StorageDomainError | undefined;
+			try {
+				await liveS3.send(
+					new PutObjectCommand({
+						Bucket: liveBucket.rustfsBucketName,
+						Key: 'exceeds-16k.bin',
+						Body: Buffer.alloc(20 * 1024, 'z'),
+					}),
+				);
+			} catch (rawErr) {
+				exceedShrunkCapErr = mapStorageError(rawErr);
+			}
+			expect(exceedShrunkCapErr?.code).toBe('QUOTA_EXCEEDED');
+
+			// Clamp again, then clear customStorageBytes override (null -> falls back to proPlan 100 GiB) -> Upgrade restores Hard Quota & PutObject
+			const reClampRes = await app.inject({
+				method: 'PATCH',
+				url: `/api/admin/tenants/${liveTenant.id}/quota`,
+				headers: { authorization: `Bearer ${adminToken}` },
+				payload: { customStorageBytes: 1024 },
+			});
+			expect(reClampRes.statusCode).toBe(200);
+			expect((reClampRes.json() as TenantSummaryDto).isOverQuota).toBe(true);
+
 			const liveRestoreRes = await app.inject({
 				method: 'PATCH',
 				url: `/api/admin/tenants/${liveTenant.id}/quota`,

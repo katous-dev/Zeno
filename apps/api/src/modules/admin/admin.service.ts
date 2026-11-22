@@ -695,6 +695,7 @@ export class AdminService {
 				| 'over_quota_clamp'
 				| 'soft_downgrade'
 				| 'auto_rebalance'
+				| 'over_quota_recovery_rebalance'
 				| 'upgrade_or_within_limit';
 
 			if (newEffectiveLimit < totalUsed) {
@@ -715,18 +716,21 @@ export class AdminService {
 				// Scenario 2: totalUsed <= newEffectiveLimit < totalAllocated
 				nextIsOverQuota = false;
 
-				if (input.autoRebalance === true) {
-					scenario = 'auto_rebalance';
-					const rebalancedMap = computeAutoRebalanceQuotas(
-						bucketSnapshots,
-						newEffectiveLimit,
-					);
+				if (input.autoRebalance === true || lockedUser.isOverQuota) {
+					scenario =
+						input.autoRebalance === true
+							? 'auto_rebalance'
+							: 'over_quota_recovery_rebalance';
+					const shrunkMap =
+						input.autoRebalance === true
+							? computeAutoRebalanceQuotas(bucketSnapshots, newEffectiveLimit)
+							: shrinkQuotasToFit(bucketSnapshots, newEffectiveLimit);
 
 					await applyHardQuotas(
 						bucketSnapshots.map((b) => ({
 							rustfsBucketName: b.rustfsBucketName,
 							nextBytes:
-								rebalancedMap.get(b.id) ?? Math.max(Math.trunc(b.usedBytes), 1),
+								shrunkMap.get(b.id) ?? Math.max(Math.trunc(b.usedBytes), 1),
 							restoreBytes: lockedUser.isOverQuota
 								? Math.max(Math.trunc(b.usedBytes), 1)
 								: b.quotaBytes,
@@ -736,7 +740,7 @@ export class AdminService {
 					nextAllocatedBytes = 0;
 					for (const b of bucketSnapshots) {
 						const updatedQuota =
-							rebalancedMap.get(b.id) ?? Math.max(Math.trunc(b.usedBytes), 1);
+							shrunkMap.get(b.id) ?? Math.max(Math.trunc(b.usedBytes), 1);
 						nextAllocatedBytes += updatedQuota;
 						await tx
 							.update(buckets)
