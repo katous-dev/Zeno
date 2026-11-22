@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { CopyField } from '@/components/copy-field';
 import { QuotaBar } from '@/components/quota-bar';
 import { SkeletonRow } from '@/components/skeleton-row';
+import { TablePagination, useClientPagination } from '@/components/table-pagination';
 import { ApiClientError, apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import { formatBytes, formatDateTime } from '@/lib/formatters';
@@ -68,6 +69,7 @@ export function OverviewScreen() {
 
   const overview = overviewQuery.data;
   const buckets = bucketsQuery.data?.data ?? [];
+  const overviewBucketsPagination = useClientPagination(buckets, 5);
 
   const publicBucketCount = buckets.filter((b) => b.isPublicRead).length;
   const privateBucketCount = Math.max(
@@ -372,7 +374,7 @@ export function OverviewScreen() {
             </div>
           ) : (
             <div className="space-y-3">
-              {buckets.map((bucket) => (
+              {overviewBucketsPagination.pageItems.map((bucket) => (
                 <Link
                   key={bucket.id}
                   href={`/buckets/${bucket.rustfsBucketName}`}
@@ -409,6 +411,16 @@ export function OverviewScreen() {
                   />
                 </Link>
               ))}
+
+              {buckets.length > 5 && (
+                <TablePagination
+                  currentPage={overviewBucketsPagination.currentPage}
+                  totalItems={overviewBucketsPagination.totalItems}
+                  pageSize={overviewBucketsPagination.pageSize}
+                  onPageChange={overviewBucketsPagination.setPage}
+                  compact={true}
+                />
+              )}
             </div>
           )}
         </section>

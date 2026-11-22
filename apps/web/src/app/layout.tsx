@@ -4,8 +4,8 @@ import './globals.css';
 import { AppProviders } from './providers';
 
 export const metadata: Metadata = {
-  title: 'RustFS Cloud Admin',
-  description: 'Multi-tenant S3-compatible Cloud Storage Control Plane built on RustFS',
+  title: 'Zeno — Cloud Storage',
+  description: 'Multi-tenant S3-compatible Cloud Storage Portal & Control Plane built on RustFS',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

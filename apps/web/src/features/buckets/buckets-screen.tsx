@@ -18,6 +18,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { QuotaBar } from '@/components/quota-bar';
 import { SkeletonRow } from '@/components/skeleton-row';
+import { TablePagination, useClientPagination } from '@/components/table-pagination';
 import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import { formatBytes, formatDateTime } from '@/lib/formatters';
@@ -107,6 +108,8 @@ export function BucketsScreen() {
     );
   }, [buckets, searchQuery]);
 
+  const bucketPagination = useClientPagination(filteredBuckets, 10);
+
   const bucketPrefix = user?.bucketPrefix || overview?.bucketPrefix || '';
   const effectiveStorageLimitBytes = overview?.effectiveStorageLimitBytes ?? 0;
   const totalAllocatedQuotaBytes =
@@ -165,8 +168,8 @@ export function BucketsScreen() {
                 </tr>
               </thead>
               <tbody>
-                {filteredBuckets.length > 0 ? (
-                  filteredBuckets.map((bucket) => (
+                {bucketPagination.pageItems.length > 0 ? (
+                  bucketPagination.pageItems.map((bucket) => (
                     <tr key={bucket.id} className="md-row">
                       <td className="py-3.5 px-4 min-w-[200px]">
                         <div className="flex items-center gap-1.5">
@@ -285,6 +288,16 @@ export function BucketsScreen() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {!authLoading && !bucketsQuery.isLoading && filteredBuckets.length > 0 && (
+          <TablePagination
+            currentPage={bucketPagination.currentPage}
+            totalItems={bucketPagination.totalItems}
+            pageSize={bucketPagination.pageSize}
+            onPageChange={bucketPagination.setPage}
+            onPageSizeChange={bucketPagination.setPageSize}
+          />
         )}
       </div>
 

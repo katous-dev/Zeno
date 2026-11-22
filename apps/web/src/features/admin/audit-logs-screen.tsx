@@ -2,9 +2,10 @@
 
 import type { AuditLogDto, PaginatedResponse } from '@rustfs-cloud/shared';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { AlertCircle, Filter, Loader2, RefreshCw } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { AlertCircle, Filter, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { SkeletonRow } from '@/components/skeleton-row';
+import { TablePagination } from '@/components/table-pagination';
 import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import { formatDateTime } from '@/lib/formatters';
@@ -57,15 +58,24 @@ export function AuditLogsScreen() {
 
   const [selectedAction, setSelectedAction] = useState('');
   const [customAction, setCustomAction] = useState('');
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const effectiveAction =
     selectedAction === '__custom__' ? customAction.trim().slice(0, 64) : selectedAction;
+  const trimmedSearch = searchQuery.trim().toLowerCase();
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset to page 1 when filter, search, or page size changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [effectiveAction, trimmedSearch, pageSize]);
 
   const auditQuery = useInfiniteQuery({
-    queryKey: ['/api/admin/audit-logs', effectiveAction],
+    queryKey: ['/api/admin/audit-logs', effectiveAction, pageSize],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
+      params.set('limit', String(pageSize));
       if (pageParam) {
         params.set('cursor', pageParam);
       }
@@ -73,35 +83,45 @@ export function AuditLogsScreen() {
         params.set('action', effectiveAction);
       }
       const qs = params.toString();
-      return apiFetch<PaginatedResponse<AuditLogDto>>(
-        qs ? `/api/admin/audit-logs?${qs}` : '/api/admin/audit-logs',
-      );
+      return apiFetch<PaginatedResponse<AuditLogDto>>(`/api/admin/audit-logs?${qs}`);
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: isSuperAdmin,
   });
 
-  const allEntries = auditQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  const pages = auditQuery.data?.pages ?? [];
+  const allEntries = pages.flatMap((page) => page.data);
 
   const filteredEntries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) {
+    if (!trimmedSearch) {
       return allEntries;
     }
     return allEntries.filter((entry) => {
       const summary = formatResourceSummary(entry).toLowerCase();
       return (
-        entry.id.toLowerCase().includes(q) ||
-        entry.action.toLowerCase().includes(q) ||
-        (entry.actorUserId ?? '').toLowerCase().includes(q) ||
-        (entry.targetUserId ?? '').toLowerCase().includes(q) ||
-        entry.resourceType.toLowerCase().includes(q) ||
-        (entry.resourceId ?? '').toLowerCase().includes(q) ||
-        (entry.ipAddress ?? '').toLowerCase().includes(q) ||
-        summary.includes(q)
+        entry.id.toLowerCase().includes(trimmedSearch) ||
+        entry.action.toLowerCase().includes(trimmedSearch) ||
+        (entry.actorUserId ?? '').toLowerCase().includes(trimmedSearch) ||
+        (entry.targetUserId ?? '').toLowerCase().includes(trimmedSearch) ||
+        entry.resourceType.toLowerCase().includes(trimmedSearch) ||
+        (entry.resourceId ?? '').toLowerCase().includes(trimmedSearch) ||
+        (entry.ipAddress ?? '').toLowerCase().includes(trimmedSearch) ||
+        summary.includes(trimmedSearch)
       );
     });
-  }, [allEntries, searchQuery]);
+  }, [allEntries, trimmedSearch]);
+
+  const isClientFiltered = trimmedSearch.length > 0;
+  const totalPages = isClientFiltered
+    ? Math.max(1, Math.ceil(filteredEntries.length / pageSize))
+    : Math.max(1, pages.length);
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const displayedEntries = isClientFiltered
+    ? filteredEntries.slice((safePage - 1) * pageSize, safePage * pageSize)
+    : (pages[safePage - 1]?.data ?? []);
+  const priorServerCount = isClientFiltered
+    ? (safePage - 1) * pageSize
+    : pages.slice(0, safePage - 1).reduce((sum, p) => sum + p.data.length, 0);
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto min-w-0">
@@ -201,8 +221,8 @@ export function AuditLogsScreen() {
                 </tr>
               </thead>
               <tbody>
-                {filteredEntries.length > 0 ? (
-                  filteredEntries.map((entry) => {
+                {displayedEntries.length > 0 ? (
+                  displayedEntries.map((entry) => {
                     const isAlertAction =
                       entry.action.includes('suspend') ||
                       entry.action.includes('reuse') ||
@@ -269,23 +289,32 @@ export function AuditLogsScreen() {
           </div>
         )}
 
-        {auditQuery.hasNextPage && (
-          <div
-            className="p-3.5 flex justify-center"
-            style={{ borderTop: '1px solid var(--md-outline-variant)' }}
-          >
-            <button
-              type="button"
-              disabled={auditQuery.isFetchingNextPage}
-              onClick={() => void auditQuery.fetchNextPage()}
-              className="md-btn-outlined min-h-10 px-5 py-2 text-xs inline-flex items-center gap-1.5"
-            >
-              {auditQuery.isFetchingNextPage && (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              )}
-              <span>{auditQuery.isFetchingNextPage ? 'Đang tải thêm...' : 'Tải thêm'}</span>
-            </button>
-          </div>
+        {!authLoading && !auditQuery.isLoading && filteredEntries.length > 0 && (
+          <TablePagination
+            currentPage={safePage}
+            totalItems={filteredEntries.length}
+            pageSize={pageSize}
+            totalPagesOverride={totalPages}
+            rangeStartOverride={displayedEntries.length > 0 ? priorServerCount + 1 : 0}
+            rangeEndOverride={priorServerCount + displayedEntries.length}
+            hasMoreServerPages={auditQuery.hasNextPage}
+            isLoadingNextPage={auditQuery.isFetchingNextPage}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setCurrentPage(1);
+            }}
+            onLoadNextServerPage={() => {
+              void auditQuery.fetchNextPage().then((res) => {
+                if (!isClientFiltered) {
+                  const nextCount = res.data?.pages.length ?? pages.length;
+                  setCurrentPage(nextCount);
+                } else {
+                  setCurrentPage((prev) => prev + 1);
+                }
+              });
+            }}
+          />
         )}
       </div>
     </div>

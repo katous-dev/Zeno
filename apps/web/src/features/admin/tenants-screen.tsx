@@ -15,6 +15,7 @@ import {
 import { useEffect, useState } from 'react';
 import { QuotaBar } from '@/components/quota-bar';
 import { SkeletonRow } from '@/components/skeleton-row';
+import { TablePagination } from '@/components/table-pagination';
 import { M3Dialog } from '@/features/buckets/m3-dialog';
 import { ApiClientError, apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
@@ -174,8 +175,15 @@ export function TenantsScreen() {
 
   const [quotaTarget, setQuotaTarget] = useState<TenantSummaryDto | null>(null);
   const [statusTarget, setStatusTarget] = useState<TenantSummaryDto | null>(null);
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const trimmedSearch = searchQuery.trim();
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset to page 1 when search or page size changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [trimmedSearch, pageSize]);
 
   const plansQuery = useQuery({
     queryKey: ['/api/admin/plans'],
@@ -184,10 +192,11 @@ export function TenantsScreen() {
   });
 
   const tenantsQuery = useInfiniteQuery({
-    queryKey: ['/api/admin/tenants', trimmedSearch],
+    queryKey: ['/api/admin/tenants', trimmedSearch, pageSize],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
+      params.set('limit', String(pageSize));
       if (pageParam) {
         params.set('cursor', pageParam);
       }
@@ -195,15 +204,17 @@ export function TenantsScreen() {
         params.set('search', trimmedSearch.slice(0, 120));
       }
       const qs = params.toString();
-      return apiFetch<PaginatedResponse<TenantSummaryDto>>(
-        qs ? `/api/admin/tenants?${qs}` : '/api/admin/tenants',
-      );
+      return apiFetch<PaginatedResponse<TenantSummaryDto>>(`/api/admin/tenants?${qs}`);
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: isSuperAdmin,
   });
 
-  const tenants = tenantsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  const pages = tenantsQuery.data?.pages ?? [];
+  const safePage = pages.length > 0 ? Math.min(Math.max(1, currentPage), pages.length) : 1;
+  const tenants = pages[safePage - 1]?.data ?? [];
+  const totalLoadedTenants = pages.reduce((sum, p) => sum + p.data.length, 0);
+  const priorTenantsCount = pages.slice(0, safePage - 1).reduce((sum, p) => sum + p.data.length, 0);
   const plans = plansQuery.data ?? [];
 
   return (
@@ -414,23 +425,28 @@ export function TenantsScreen() {
           </div>
         )}
 
-        {tenantsQuery.hasNextPage && (
-          <div
-            className="p-3.5 flex justify-center"
-            style={{ borderTop: '1px solid var(--md-outline-variant)' }}
-          >
-            <button
-              type="button"
-              disabled={tenantsQuery.isFetchingNextPage}
-              onClick={() => void tenantsQuery.fetchNextPage()}
-              className="md-btn-outlined min-h-10 px-5 py-2 text-xs inline-flex items-center gap-1.5"
-            >
-              {tenantsQuery.isFetchingNextPage && (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              )}
-              <span>{tenantsQuery.isFetchingNextPage ? 'Đang tải thêm...' : 'Tải thêm'}</span>
-            </button>
-          </div>
+        {!authLoading && !tenantsQuery.isLoading && totalLoadedTenants > 0 && (
+          <TablePagination
+            currentPage={safePage}
+            totalItems={totalLoadedTenants}
+            pageSize={pageSize}
+            totalPagesOverride={pages.length}
+            rangeStartOverride={tenants.length > 0 ? priorTenantsCount + 1 : 0}
+            rangeEndOverride={priorTenantsCount + tenants.length}
+            hasMoreServerPages={tenantsQuery.hasNextPage}
+            isLoadingNextPage={tenantsQuery.isFetchingNextPage}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setCurrentPage(1);
+            }}
+            onLoadNextServerPage={() => {
+              void tenantsQuery.fetchNextPage().then((res) => {
+                const nextCount = res.data?.pages.length ?? pages.length;
+                setCurrentPage(nextCount);
+              });
+            }}
+          />
         )}
       </div>
 

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  BookOpen,
   Boxes,
   Database,
   FolderOpen,
@@ -83,6 +84,7 @@ export function AppShell({
     { href: '/buckets', label: 'Buckets', icon: Database, badge: bucketCount },
     { href: '/browser', label: 'Object Browser', icon: FolderOpen },
     { href: '/access-keys', label: 'Access Keys', icon: KeyRound },
+    { href: '/guide', label: 'Hướng dẫn kết nối', icon: BookOpen },
   ];
 
   const adminNavItems: NavItem[] = [
@@ -145,13 +147,13 @@ export function AppShell({
               </div>
               <div>
                 <div className="text-sm font-semibold tracking-tight leading-tight">
-                  RustFS Cloud
+                  Zeno
                 </div>
                 <div
                   className="text-[11px] font-mono-tech"
                   style={{ color: 'var(--md-on-surface-variant)' }}
                 >
-                  S3 Control Plane
+                  S3 Cloud Storage
                 </div>
               </div>
             </Link>

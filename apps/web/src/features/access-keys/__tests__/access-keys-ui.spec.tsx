@@ -691,11 +691,12 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     expect(await screen.findByText('#102')).toBeDefined();
     expect(screen.queryByText('#98')).toBeNull();
 
-    // Load more via cursor=102
+    // Advance to Page 2 via cursor=102 (replaces Page 1 rows instead of infinite append)
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Tải thêm/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
     });
     expect(await screen.findByText('#98')).toBeDefined();
+    expect(screen.queryByText('#102')).toBeNull();
     expect(seenAuditUrls.some((u) => u.includes('cursor=102'))).toBe(true);
 
     // Filter by action=key.create
@@ -830,11 +831,12 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     expect(await screen.findByText('Super Admin')).toBeDefined();
     expect(screen.queryByText('Tenant One')).toBeNull();
 
-    // Load next page of tenants
+    // Advance to Page 2 of tenants (replaces Page 1 rows)
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Tải thêm/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
     });
     expect(await screen.findByText('Tenant One')).toBeDefined();
+    expect(screen.queryByText('Super Admin')).toBeNull();
     expect(seenTenantUrls.some((u) => u.includes('cursor=tenant-cursor-1'))).toBe(true);
 
     // Clear customStorageBytes override back to null

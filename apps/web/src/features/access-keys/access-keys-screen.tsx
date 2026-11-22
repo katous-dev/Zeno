@@ -13,6 +13,7 @@ import { AlertCircle, KeyRound, Loader2, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { CopyField } from '@/components/copy-field';
 import { SkeletonRow } from '@/components/skeleton-row';
+import { TablePagination, useClientPagination } from '@/components/table-pagination';
 import { M3Dialog } from '@/features/buckets/m3-dialog';
 import { ApiClientError, apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
@@ -182,6 +183,8 @@ export function AccessKeysScreen() {
     });
   }, [keys, bucketById, searchQuery]);
 
+  const keysPagination = useClientPagination(filteredKeys, 10);
+
   const limitReached =
     overview !== undefined && overview.activeAccessKeyCount >= overview.maxAccessKeys;
 
@@ -240,8 +243,8 @@ export function AccessKeysScreen() {
                 </tr>
               </thead>
               <tbody>
-                {filteredKeys.length > 0 ? (
-                  filteredKeys.map((keyItem) => {
+                {keysPagination.pageItems.length > 0 ? (
+                  keysPagination.pageItems.map((keyItem) => {
                     const scopedBucket = keyItem.bucketId
                       ? bucketById.get(keyItem.bucketId)
                       : undefined;
@@ -345,6 +348,16 @@ export function AccessKeysScreen() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {!authLoading && !keysQuery.isLoading && filteredKeys.length > 0 && (
+          <TablePagination
+            currentPage={keysPagination.currentPage}
+            totalItems={keysPagination.totalItems}
+            pageSize={keysPagination.pageSize}
+            onPageChange={keysPagination.setPage}
+            onPageSizeChange={keysPagination.setPageSize}
+          />
         )}
       </div>
 

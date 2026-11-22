@@ -25,12 +25,12 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
             <Boxes className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <div className="text-sm font-semibold tracking-tight leading-tight">RustFS Cloud</div>
+            <div className="text-sm font-semibold tracking-tight leading-tight">Zeno</div>
             <div
               className="text-[11px] font-mono-tech"
               style={{ color: 'var(--md-on-surface-variant)' }}
             >
-              S3 Control Plane
+              S3 Cloud Storage
             </div>
           </div>
         </Link>
