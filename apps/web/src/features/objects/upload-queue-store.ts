@@ -433,7 +433,13 @@ export class UploadQueueManager {
   private async runSinglePutUpload(entry: InternalJobEntry): Promise<void> {
     const { signal } = entry.abortController;
     const { bucketId, key, contentType } = entry.job;
-    const sizeBytes = Math.max(1, entry.file.size);
+    const sizeBytes = entry.file.size;
+
+    if (sizeBytes <= 0) {
+      throw new Error(
+        'Không hỗ trợ tải lên tệp rỗng (0 byte). Hãy dùng "Thư mục mới" để tạo thư mục ảo.',
+      );
+    }
 
     const signed = await apiFetch<PresignUrlResponseDto>(
       `/api/buckets/${bucketId}/objects/presign-put`,

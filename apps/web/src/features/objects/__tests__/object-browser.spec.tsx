@@ -353,8 +353,15 @@ describe('Task 12: Virtualized Object Browser, SideSheet Inspector & Upload Queu
     expect(screen.getByText(/RustFS folder creation failed/i)).toBeDefined();
 
     // 2. Optimistic object delete -> disappears immediately while POST /delete is in-flight
-    const rowCheckbox = screen.getByRole('checkbox', { name: /Chọn keep-me\.png/i });
+    // Also verify checkbox DOM node identity & keyboard focus are preserved across selection toggle!
+    const selectAllCheckbox = screen.getByLabelText('Chọn tất cả đối tượng hiển thị');
+    const rowCheckbox = screen.getByLabelText('Chọn keep-me.png') as HTMLInputElement;
+    rowCheckbox.focus();
+    expect(document.activeElement).toBe(rowCheckbox);
     fireEvent.click(rowCheckbox);
+    expect(screen.getByLabelText('Chọn keep-me.png')).toBe(rowCheckbox);
+    expect(screen.getByLabelText('Chọn tất cả đối tượng hiển thị')).toBe(selectAllCheckbox);
+    expect(document.activeElement).toBe(rowCheckbox);
     const bulkDeleteBtn = screen.getByRole('button', { name: /Xóa \(1\)/i });
     await act(async () => {
       fireEvent.click(bulkDeleteBtn);

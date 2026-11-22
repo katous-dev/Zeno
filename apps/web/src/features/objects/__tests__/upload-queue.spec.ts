@@ -405,4 +405,26 @@ describe('Task 12: UploadQueueManager (S3 Presigned PUT & Multipart Concurrency)
     const finalJob = queue.getSnapshot().jobs.find((j) => j.id === job?.id);
     expect(finalJob?.status).toBe('failed');
   });
+
+  it('fails a 0-byte File immediately without calling /presign-put or S3', async () => {
+    const fetchSpy = vi.fn(async () => jsonResponse(200, {}));
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const queue = new UploadQueueManager({ maxRetries: 3, baseRetryDelayMs: 5 });
+    const emptyFile = new File([], 'empty.txt', { type: 'text/plain' });
+    expect(emptyFile.size).toBe(0);
+
+    const [job] = queue.enqueueFiles({
+      bucketId: BUCKET_ID,
+      prefix: 'docs/',
+      files: [emptyFile],
+    });
+
+    await queue.waitForIdle();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const finalJob = queue.getSnapshot().jobs.find((j) => j.id === job?.id);
+    expect(finalJob?.status).toBe('failed');
+    expect(finalJob?.error).toMatch(/0\s*byte|rỗng/i);
+  });
 });

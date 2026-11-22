@@ -14,7 +14,12 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table';
+import {
+  type TableMeta,
+  createColumnHelper,
+  tableFeatures,
+  useTable,
+} from '@tanstack/react-table';
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
@@ -86,6 +91,105 @@ const GRID_COLS_CLASS =
 
 const objectTableFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<typeof objectTableFeatures, ObjectBrowserRow>();
+
+interface ObjectTableMeta {
+  allSelected: boolean;
+  hasRows: boolean;
+  selectedRowIds: Set<string>;
+  onToggleAll: (checked: boolean) => void;
+  onToggleRow: (rowId: string) => void;
+}
+
+function getObjectTableMeta(
+  meta: TableMeta<typeof objectTableFeatures, ObjectBrowserRow> | undefined,
+): ObjectTableMeta | undefined {
+  return (meta as { objectBrowser?: ObjectTableMeta } | undefined)?.objectBrowser;
+}
+
+const objectBrowserColumns = columnHelper.columns([
+  columnHelper.display({
+    id: 'select',
+    header: ({ table }) => {
+      const meta = getObjectTableMeta(table.options.meta);
+      return (
+        <input
+          type="checkbox"
+          checked={meta?.allSelected ?? false}
+          disabled={!meta?.hasRows}
+          onChange={(e) => meta?.onToggleAll(e.target.checked)}
+          aria-label="Chọn tất cả đối tượng hiển thị"
+          className="w-4 h-4 rounded accent-[var(--md-primary)] cursor-pointer"
+        />
+      );
+    },
+    cell: ({ row, table }) => {
+      const item = row.original;
+      const meta = getObjectTableMeta(table.options.meta);
+      const checked = meta?.selectedRowIds.has(item.id) ?? false;
+      return (
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={() => meta?.onToggleRow(item.id)}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={`Chọn ${item.displayName}`}
+          className="w-4 h-4 rounded accent-[var(--md-primary)] cursor-pointer"
+        />
+      );
+    },
+  }),
+  columnHelper.accessor('displayName', {
+    header: 'Tên đối tượng',
+    cell: ({ row }) => {
+      const item = row.original;
+      return (
+        <div className="flex items-center gap-2.5 min-w-0">
+          {renderRowIcon(item)}
+          <span
+            className={`text-xs truncate ${
+              item.kind === 'folder' ? 'font-mono-tech font-semibold' : 'font-medium'
+            }`}
+            title={item.displayName}
+          >
+            {item.displayName}
+          </span>
+        </div>
+      );
+    },
+  }),
+  columnHelper.accessor('mimeLabel', {
+    header: 'Loại',
+    cell: ({ getValue }) => (
+      <span
+        className="text-xs font-mono-tech truncate block"
+        style={{ color: 'var(--md-on-surface-variant)' }}
+      >
+        {getValue()}
+      </span>
+    ),
+  }),
+  columnHelper.accessor('sizeBytes', {
+    header: 'Kích thước',
+    cell: ({ row }) => (
+      <span className="text-xs font-mono-tech tabular-nums">
+        {row.original.kind === 'folder' ? '—' : formatBytes(row.original.sizeBytes)}
+      </span>
+    ),
+  }),
+  columnHelper.accessor('lastModified', {
+    header: 'Cập nhật',
+    cell: ({ row }) => (
+      <span
+        className="text-xs tabular-nums"
+        style={{ color: 'var(--md-on-surface-variant)' }}
+      >
+        {row.original.kind === 'folder'
+          ? '—'
+          : formatDateTime(row.original.lastModified)}
+      </span>
+    ),
+  }),
+]);
 
 function isEditableOrModalActive(target: EventTarget | null): boolean {
   const candidates = [
@@ -207,96 +311,26 @@ export function ObjectTable({
   const allSelected =
     rows.length > 0 && rows.every((row) => selectedRowIds.has(row.id));
 
-  const columns = useMemo(
+  const tableMeta = useMemo(
     () =>
-      columnHelper.columns([
-        columnHelper.display({
-          id: 'select',
-          header: () => (
-            <input
-              type="checkbox"
-              checked={allSelected}
-              disabled={rows.length === 0}
-              onChange={(e) => onToggleAll(e.target.checked)}
-              aria-label="Chọn tất cả đối tượng hiển thị"
-              className="w-4 h-4 rounded accent-[var(--md-primary)] cursor-pointer"
-            />
-          ),
-          cell: ({ row }) => {
-            const item = row.original;
-            const checked = selectedRowIds.has(item.id);
-            return (
-              <input
-                type="checkbox"
-                checked={checked}
-                onChange={() => onToggleRow(item.id)}
-                onClick={(e) => e.stopPropagation()}
-                aria-label={`Chọn ${item.displayName}`}
-                className="w-4 h-4 rounded accent-[var(--md-primary)] cursor-pointer"
-              />
-            );
-          },
-        }),
-        columnHelper.accessor('displayName', {
-          header: 'Tên đối tượng',
-          cell: ({ row }) => {
-            const item = row.original;
-            return (
-              <div className="flex items-center gap-2.5 min-w-0">
-                {renderRowIcon(item)}
-                <span
-                  className={`text-xs truncate ${
-                    item.kind === 'folder' ? 'font-mono-tech font-semibold' : 'font-medium'
-                  }`}
-                  title={item.displayName}
-                >
-                  {item.displayName}
-                </span>
-              </div>
-            );
-          },
-        }),
-        columnHelper.accessor('mimeLabel', {
-          header: 'Loại',
-          cell: ({ getValue }) => (
-            <span
-              className="text-xs font-mono-tech truncate block"
-              style={{ color: 'var(--md-on-surface-variant)' }}
-            >
-              {getValue()}
-            </span>
-          ),
-        }),
-        columnHelper.accessor('sizeBytes', {
-          header: 'Kích thước',
-          cell: ({ row }) => (
-            <span className="text-xs font-mono-tech tabular-nums">
-              {row.original.kind === 'folder' ? '—' : formatBytes(row.original.sizeBytes)}
-            </span>
-          ),
-        }),
-        columnHelper.accessor('lastModified', {
-          header: 'Cập nhật',
-          cell: ({ row }) => (
-            <span
-              className="text-xs tabular-nums"
-              style={{ color: 'var(--md-on-surface-variant)' }}
-            >
-              {row.original.kind === 'folder'
-                ? '—'
-                : formatDateTime(row.original.lastModified)}
-            </span>
-          ),
-        }),
-      ]),
+      ({
+        objectBrowser: {
+          allSelected,
+          hasRows: rows.length > 0,
+          selectedRowIds,
+          onToggleAll,
+          onToggleRow,
+        },
+      }) as unknown as TableMeta<typeof objectTableFeatures, ObjectBrowserRow>,
     [allSelected, onToggleAll, onToggleRow, rows.length, selectedRowIds],
   );
 
   const table = useTable({
     features: objectTableFeatures,
-    columns,
+    columns: objectBrowserColumns,
     data: rows,
     getRowId: (row) => row.id,
+    meta: tableMeta,
   });
 
   const tableRows = table.getRowModel().rows;
