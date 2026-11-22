@@ -1,0 +1,265 @@
+'use client';
+
+import {
+  Boxes,
+  Database,
+  KeyRound,
+  LayoutDashboard,
+  ScrollText,
+  Server,
+  Users,
+  X,
+} from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { type ReactNode, useEffect, useState } from 'react';
+import { useAuth } from '@/lib/auth-context';
+import { QuotaBar } from './quota-bar';
+import { SkeletonRow } from './skeleton-row';
+import { TopBar } from './top-bar';
+
+export interface AppShellProps {
+  children: ReactNode;
+  sideSheet?: ReactNode;
+  quotaUsedBytes?: number;
+  quotaLimitBytes?: number;
+  planName?: string;
+  bucketCount?: number;
+  requireAuth?: boolean;
+  requireAdmin?: boolean;
+}
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  badge?: number;
+}
+
+export function AppShell({
+  children,
+  sideSheet,
+  quotaUsedBytes,
+  quotaLimitBytes,
+  planName,
+  bucketCount,
+  requireAuth = true,
+  requireAdmin = false,
+}: AppShellProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { user, isLoading } = useAuth();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    if (isLoading || !requireAuth) {
+      return;
+    }
+    if (!user) {
+      router.replace('/login');
+      return;
+    }
+    if (requireAdmin && user.role !== 'super_admin') {
+      router.replace('/overview');
+    }
+  }, [isLoading, requireAuth, requireAdmin, user, router]);
+
+  if (requireAuth && (isLoading || !user || (requireAdmin && user.role !== 'super_admin'))) {
+    return (
+      <div
+        className="min-h-dvh w-full flex flex-col p-6 gap-4"
+        style={{ backgroundColor: 'var(--md-surface)' }}
+      >
+        <div className="md-card overflow-hidden">
+          <SkeletonRow count={4} columns={4} />
+        </div>
+      </div>
+    );
+  }
+
+  const userNavItems: NavItem[] = [
+    { href: '/overview', label: 'Overview', icon: LayoutDashboard },
+    { href: '/buckets', label: 'Buckets', icon: Database, badge: bucketCount },
+    { href: '/access-keys', label: 'Access Keys', icon: KeyRound },
+  ];
+
+  const adminNavItems: NavItem[] = [
+    { href: '/system', label: 'Cluster Overview', icon: Server },
+    { href: '/tenants', label: 'Tenants', icon: Users },
+    { href: '/audit-logs', label: 'Audit Logs', icon: ScrollText },
+  ];
+
+  function isActiveRoute(href: string): boolean {
+    if (!pathname) {
+      return false;
+    }
+    return pathname === href || pathname.startsWith(`${href}/`);
+  }
+
+  return (
+    <div className="flex min-h-dvh w-full overflow-x-hidden">
+      {mobileNavOpen && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="Close navigation backdrop"
+          onClick={() => setMobileNavOpen(false)}
+          className="fixed inset-0 z-30 lg:hidden border-0 p-0 cursor-default"
+          style={{ background: 'var(--md-scrim)' }}
+        />
+      )}
+
+      <aside
+        aria-label="Primary navigation"
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col justify-between p-3 transition-transform duration-200 ${
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+        style={{
+          backgroundColor: 'var(--md-surface-low)',
+          borderRight: '1px solid var(--md-outline-variant)',
+        }}
+      >
+        <div>
+          <div className="flex items-center justify-between px-3 py-2.5 mb-3">
+            <Link
+              href="/overview"
+              onClick={() => setMobileNavOpen(false)}
+              className="flex items-center gap-2.5 rounded-xl"
+            >
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--md-primary)',
+                  color: 'var(--md-on-primary)',
+                }}
+              >
+                <Boxes className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div>
+                <div className="text-sm font-semibold tracking-tight leading-tight">
+                  RustFS Cloud
+                </div>
+                <div
+                  className="text-[11px] font-mono-tech"
+                  style={{ color: 'var(--md-on-surface-variant)' }}
+                >
+                  S3 Control Plane
+                </div>
+              </div>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label="Close navigation menu"
+              className="lg:hidden min-h-11 min-w-11 p-2.5 rounded-full inline-flex items-center justify-center hover:opacity-80"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div
+            className="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider"
+            style={{ color: 'var(--md-on-surface-variant)' }}
+          >
+            User Portal
+          </div>
+          <nav aria-label="User portal" className="space-y-1 mb-5">
+            {userNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = isActiveRoute(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileNavOpen(false)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`md-nav-item w-full min-h-11 flex items-center gap-3 px-3.5 py-2.5 text-sm ${
+                    active ? 'active' : ''
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                  {typeof item.badge === 'number' && (
+                    <span className="ml-auto text-xs px-2 py-0.5 rounded-full font-mono-tech tabular-nums chip-neutral">
+                      {item.badge}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </nav>
+
+          {user?.role === 'super_admin' && (
+            <div>
+              <div
+                className="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider flex items-center justify-between"
+                style={{ color: 'var(--md-on-surface-variant)' }}
+              >
+                <span>Super Admin</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full chip-primary">Admin</span>
+              </div>
+              <nav aria-label="Super admin" className="space-y-1">
+                {adminNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = isActiveRoute(item.href);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setMobileNavOpen(false)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`md-nav-item w-full min-h-11 flex items-center gap-3 px-3.5 py-2.5 text-sm ${
+                        active ? 'active' : ''
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+          )}
+        </div>
+
+        <div
+          className="space-y-2.5 pt-3"
+          style={{ borderTop: '1px solid var(--md-outline-variant)' }}
+        >
+          {typeof quotaLimitBytes === 'number' && quotaLimitBytes > 0 ? (
+            <div className="p-3 rounded-2xl md-card">
+              <QuotaBar
+                usedBytes={quotaUsedBytes ?? 0}
+                limitBytes={quotaLimitBytes}
+                label={planName ?? 'Storage Plan'}
+              />
+            </div>
+          ) : (
+            user && (
+              <div className="p-3 rounded-2xl md-card text-xs space-y-1">
+                <div className="font-medium truncate">{user.email}</div>
+                <div
+                  className="font-mono-tech text-[11px]"
+                  style={{ color: 'var(--md-on-surface-variant)' }}
+                >
+                  Prefix: {user.bucketPrefix}
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      </aside>
+
+      <div className="flex-1 flex flex-col min-w-0">
+        <TopBar onOpenMobileNav={() => setMobileNavOpen(true)} />
+        <div className="flex-1 flex min-w-0 relative">
+          <main id="main-content" className="flex-1 p-4 lg:p-6 min-w-0 overflow-y-auto">
+            {children}
+          </main>
+          {sideSheet}
+        </div>
+      </div>
+    </div>
+  );
+}
