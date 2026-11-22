@@ -1,94 +1,123 @@
 export const ERROR_CODES = [
-  'VALIDATION_ERROR',
-  'UNAUTHORIZED',
-  'FORBIDDEN',
-  'NOT_FOUND',
-  'CONFLICT',
-  'RATE_LIMITED',
-  'INVALID_CREDENTIALS',
-  'EMAIL_NOT_VERIFIED',
-  'ACCOUNT_SUSPENDED',
-  'TOKEN_EXPIRED',
-  'TOKEN_REUSE_DETECTED',
-  'CSRF_ORIGIN_MISMATCH',
-  'BUCKET_NOT_EMPTY',
-  'BUCKET_ALREADY_EXISTS',
-  'BUCKET_LIMIT_REACHED',
-  'ACCESS_KEY_LIMIT_REACHED',
-  'QUOTA_EXCEEDED',
-  'FILE_TOO_LARGE',
-  'OBJECT_NOT_FOUND',
-  'STORAGE_UNAVAILABLE',
-  'INTERNAL_ERROR',
+	'VALIDATION_ERROR',
+	'UNAUTHORIZED',
+	'FORBIDDEN',
+	'NOT_FOUND',
+	'CONFLICT',
+	'RATE_LIMITED',
+	'INVALID_CREDENTIALS',
+	'EMAIL_NOT_VERIFIED',
+	'ACCOUNT_SUSPENDED',
+	'TOKEN_EXPIRED',
+	'TOKEN_REUSE_DETECTED',
+	'CSRF_ORIGIN_MISMATCH',
+	'BUCKET_NOT_EMPTY',
+	'BUCKET_ALREADY_EXISTS',
+	'BUCKET_LIMIT_REACHED',
+	'ACCESS_KEY_LIMIT_REACHED',
+	'QUOTA_EXCEEDED',
+	'FILE_TOO_LARGE',
+	'OBJECT_NOT_FOUND',
+	'STORAGE_UNAVAILABLE',
+	'INTERNAL_ERROR',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
 export interface PaginatedResponse<T> {
-  data: T[];
-  nextCursor: string | null;
+	data: T[];
+	nextCursor: string | null;
 }
 
 export interface ApiErrorResponse {
-  error: {
-    code: ErrorCode;
-    message: string;
-    details?: Record<string, unknown>;
-  };
+	error: {
+		code: ErrorCode;
+		message: string;
+		details?: Record<string, unknown>;
+	};
 }
 
 export type UserRole = 'user' | 'super_admin';
 
 export interface AuthUser {
-  userId: string;
-  email: string;
-  role: UserRole;
-  bucketPrefix: string;
+	userId: string;
+	email: string;
+	role: UserRole;
+	bucketPrefix: string;
 }
 
 export interface AuditLogDto {
-  id: string;
-  actorUserId: string | null;
-  targetUserId: string | null;
-  action: string;
-  resourceType: string;
-  resourceId: string | null;
-  metadata: Record<string, unknown>;
-  ipAddress: string | null;
-  userAgent: string | null;
-  createdAt: string;
+	id: string;
+	actorUserId: string | null;
+	targetUserId: string | null;
+	action: string;
+	resourceType: string;
+	resourceId: string | null;
+	metadata: Record<string, unknown>;
+	ipAddress: string | null;
+	userAgent: string | null;
+	createdAt: string;
 }
 
 export interface BucketDto {
-  id: string;
-  userId: string;
-  displayName: string;
-  rustfsBucketName: string;
-  quotaBytes: number;
-  usedBytesCached: number;
-  objectCountCached: number;
-  usageSyncedAt: string | null;
-  isPublicRead: boolean;
-  publicAccessBlock: boolean;
-  createdAt: string;
-  updatedAt: string;
+	id: string;
+	userId: string;
+	displayName: string;
+	rustfsBucketName: string;
+	quotaBytes: number;
+	usedBytesCached: number;
+	objectCountCached: number;
+	usageSyncedAt: string | null;
+	isPublicRead: boolean;
+	publicAccessBlock: boolean;
+	createdAt: string;
+	updatedAt: string;
 }
 
 export interface StorageOverviewDto {
-  totalUsedBytes: number;
-  totalAllocatedQuotaBytes: number;
-  totalObjectCount: number;
-  effectiveStorageLimitBytes: number;
-  maxBuckets: number;
-  activeBucketCount: number;
-  maxAccessKeys: number;
-  activeAccessKeyCount: number;
-  maxFileSizeBytes: number;
-  planCode: string;
-  planName: string;
-  isOverQuota: boolean;
-  s3Endpoint: string;
-  s3Region: string;
-  bucketPrefix: string;
-  lastSyncedAt: string | null;
+	totalUsedBytes: number;
+	totalAllocatedQuotaBytes: number;
+	totalObjectCount: number;
+	effectiveStorageLimitBytes: number;
+	maxBuckets: number;
+	activeBucketCount: number;
+	maxAccessKeys: number;
+	activeAccessKeyCount: number;
+	maxFileSizeBytes: number;
+	planCode: string;
+	planName: string;
+	isOverQuota: boolean;
+	s3Endpoint: string;
+	s3Region: string;
+	bucketPrefix: string;
+	lastSyncedAt: string | null;
+}
+
+export interface ObjectItemDto {
+	key: string;
+	sizeBytes: number;
+	lastModified: string | null;
+	etag: string | null;
+}
+
+export interface ListObjectsResponseDto {
+	folders: string[];
+	objects: ObjectItemDto[];
+	nextCursor: string | null;
+}
+
+export interface PresignUrlResponseDto {
+	url: string;
+	expiresInSec: number;
+}
+
+export interface InitMultipartResponseDto {
+	uploadId: string;
+	partSize: number;
+	maxParts: number;
+}
+
+export interface SignPartResponseDto {
+	url: string;
+	expectedContentLength: number;
 }

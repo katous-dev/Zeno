@@ -8,27 +8,29 @@ import { RustfsModule } from './infrastructure/rustfs/rustfs.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BucketsModule } from './modules/buckets/buckets.module';
+import { ObjectsModule } from './modules/objects/objects.module';
 
 @Controller('api/health')
 export class HealthController {
-  @Get()
-  check() {
-    return { status: 'ok' };
-  }
+	@Get()
+	check() {
+		return { status: 'ok' };
+	}
 }
 
 @Module({
-  imports: [
-    ScheduleModule.forRoot(),
-    ConfigModule,
-    DatabaseModule,
-    RedisModule,
-    RustfsModule,
-    MailModule,
-    AuditLogsModule,
-    AuthModule,
-    BucketsModule,
-  ],
-  controllers: [HealthController],
+	imports: [
+		ScheduleModule.forRoot(),
+		ConfigModule,
+		DatabaseModule,
+		RedisModule,
+		RustfsModule,
+		MailModule,
+		AuditLogsModule,
+		AuthModule,
+		BucketsModule,
+		ObjectsModule,
+	],
+	controllers: [HealthController],
 })
 export class AppModule {}
