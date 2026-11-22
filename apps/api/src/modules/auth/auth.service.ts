@@ -37,7 +37,7 @@ export interface RefreshResult {
 export const REFRESH_COOKIE_NAME = 'refresh_token';
 export const REFRESH_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const VERIFY_EMAIL_TTL_MS = 24 * 60 * 60 * 1000;
-const RESET_PASSWORD_TTL_MS = 60 * 60 * 1000;
+const RESET_PASSWORD_TTL_MS = 15 * 60 * 1000;
 const MAIL_RATE_LIMIT_TTL_SECONDS = 60;
 const JWT_BLACKLIST_TTL_SECONDS = 15 * 60;
 const REFRESH_GRACE_WINDOW_MS = 5_000;
@@ -131,6 +131,7 @@ export class AuthService {
       );
     }
 
+    let createdUser: typeof users.$inferSelect | undefined;
     try {
       const freePlan = await this.db.query.plans.findFirst({
         where: eq(plans.code, 'free'),
@@ -144,7 +145,6 @@ export class AuthService {
       const tokenHash = sha256Hex(rawVerifyToken);
       const expiresAt = new Date(Date.now() + VERIFY_EMAIL_TTL_MS);
 
-      let createdUser: typeof users.$inferSelect | undefined;
       for (let attempt = 0; attempt < 5; attempt++) {
         const hex8 = randomBytes(4).toString('hex');
         const rustfsIamUser = `u_${hex8}`;
@@ -210,6 +210,12 @@ export class AuthService {
         message: 'Registration successful. Please verify your email address.',
       };
     } catch (err) {
+      if (createdUser) {
+        await this.db
+          .delete(users)
+          .where(eq(users.id, createdUser.id))
+          .catch(() => undefined);
+      }
       await this.redis.del(rateLimitKey).catch(() => undefined);
       throw err;
     }
@@ -432,10 +438,6 @@ export class AuthService {
 
     const now = new Date();
     if (session.expiresAt.getTime() <= now.getTime()) {
-      await this.db
-        .update(authSessions)
-        .set({ revokedAt: now })
-        .where(and(eq(authSessions.id, session.id), isNull(authSessions.revokedAt)));
       throw new AppError('TOKEN_EXPIRED', 401, 'Refresh token has expired');
     }
 
@@ -545,8 +547,7 @@ export class AuthService {
     if (rawRefreshToken?.trim()) {
       const tokenHash = sha256Hex(rawRefreshToken.trim());
       await this.db
-        .update(authSessions)
-        .set({ revokedAt: new Date() })
+        .delete(authSessions)
         .where(and(eq(authSessions.refreshTokenHash, tokenHash), isNull(authSessions.revokedAt)));
     }
     return { ok: true };
@@ -663,8 +664,7 @@ export class AuthService {
         .where(eq(users.id, user.id));
 
       await tx
-        .update(authSessions)
-        .set({ revokedAt: now })
+        .delete(authSessions)
         .where(and(eq(authSessions.userId, user.id), isNull(authSessions.revokedAt)));
     });
 
@@ -742,8 +742,8 @@ export class AuthService {
     await this.mailProvider.sendMail({
       to: email,
       subject: 'Reset your RustFS Cloud Admin password',
-      text: `Hello ${fullName},\n\nReset your password by visiting:\n${resetUrl}\n\nThis link expires in 1 hour.`,
-      html: `<p>Hello ${safeName},</p><p>Reset your password by clicking <a href="${resetUrl}">Reset Password</a>.</p><p>Or copy this link: <code>${resetUrl}</code></p><p>This link expires in 1 hour.</p>`,
+      text: `Hello ${fullName},\n\nReset your password by visiting:\n${resetUrl}\n\nThis link expires in 15 minutes.`,
+      html: `<p>Hello ${safeName},</p><p>Reset your password by clicking <a href="${resetUrl}">Reset Password</a>.</p><p>Or copy this link: <code>${resetUrl}</code></p><p>This link expires in 15 minutes.</p>`,
     });
   }
 }

@@ -14,6 +14,7 @@ import {
   type DrizzleDb,
 } from '../../../infrastructure/database/database.module';
 import { authSessions, authTokens, plans, users } from '../../../infrastructure/database/schema';
+import { MAIL_PROVIDER, type MailProvider } from '../../../infrastructure/mail/mail.interface';
 import { MailModule } from '../../../infrastructure/mail/mail.module';
 import { ResendMailProvider } from '../../../infrastructure/mail/resend-mail.provider';
 import { RedisModule } from '../../../infrastructure/redis/redis.module';
@@ -118,6 +119,7 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
   let redis: RedisService;
   let authService: AuthService;
   let rustfsAdmin: RustfsAdminService;
+  let mailProvider: MailProvider;
   let env: EnvConfig;
   const createdEmails: string[] = [];
 
@@ -138,6 +140,7 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     redis = moduleRef.get<RedisService>(RedisService);
     authService = moduleRef.get<AuthService>(AuthService);
     rustfsAdmin = moduleRef.get<RustfsAdminService>(RustfsAdminService);
+    mailProvider = moduleRef.get<MailProvider>(MAIL_PROVIDER);
 
     await db
       .insert(plans)
@@ -612,11 +615,32 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     const loginRes = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      headers: { origin: env.APP_URL },
+      remoteAddress: '203.0.113.55',
+      headers: {
+        origin: env.APP_URL,
+        'user-agent': 'LogoutTestAgent/1.0',
+      },
       payload: { email, password: 'InitialPassword123!' },
     });
     expect(loginRes.statusCode).toBe(200);
     const refreshCookie = extractCookieValue(loginRes.headers['set-cookie'], 'refresh_token');
+
+    // Second concurrent device session should remain unaffected by Device 1's logout
+    const otherDeviceLoginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      remoteAddress: '203.0.113.88',
+      headers: {
+        origin: env.APP_URL,
+        'user-agent': 'SecondDeviceAgent/1.0',
+      },
+      payload: { email, password: 'InitialPassword123!' },
+    });
+    expect(otherDeviceLoginRes.statusCode).toBe(200);
+    const otherDeviceCookie = extractCookieValue(
+      otherDeviceLoginRes.headers['set-cookie'],
+      'refresh_token',
+    );
 
     // Logout without Origin is blocked by OriginCsrfGuard
     const badLogoutRes = await app.inject({
@@ -627,13 +651,15 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     expect(badLogoutRes.statusCode).toBe(403);
     expect(badLogoutRes.json().error.code).toBe('CSRF_ORIGIN_MISMATCH');
 
-    // Valid logout revokes session and clears cookie
+    // Valid logout deletes session and clears cookie
     const okLogoutRes = await app.inject({
       method: 'POST',
       url: '/api/auth/logout',
+      remoteAddress: '203.0.113.55',
       headers: {
         origin: env.APP_URL,
         cookie: `refresh_token=${refreshCookie}`,
+        'user-agent': 'LogoutTestAgent/1.0',
       },
     });
     expect(okLogoutRes.statusCode).toBe(200);
@@ -643,6 +669,26 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     );
     expect(clearedHeader).toContain('Path=/api/auth');
     expect(clearedHeader).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i);
+
+    // Refreshing immediately (<5s) with logged-out cookie from same IP & UA must fail 401 UNAUTHORIZED
+    // without minting an accessToken and without revoking other devices
+    const refreshAfterLogoutRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/refresh',
+      remoteAddress: '203.0.113.55',
+      headers: {
+        origin: env.APP_URL,
+        cookie: `refresh_token=${refreshCookie}`,
+        'user-agent': 'LogoutTestAgent/1.0',
+      },
+    });
+    expect(refreshAfterLogoutRes.statusCode).toBe(401);
+    expect(refreshAfterLogoutRes.json().error.code).toBe('UNAUTHORIZED');
+
+    const otherDeviceSession = await db.query.authSessions.findFirst({
+      where: eq(authSessions.refreshTokenHash, sha256Hex(otherDeviceCookie)),
+    });
+    expect(otherDeviceSession?.revokedAt).toBeNull();
 
     // Forgot password -> Mailpit -> Reset password
     const forgotRes = await app.inject({
@@ -654,6 +700,32 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
 
     const resetToken = await waitForMailpitToken(email, 'Reset your RustFS Cloud Admin password');
     expect(resetToken).not.toBe(verifyToken);
+
+    const resetSearchRes = await fetch(
+      `http://127.0.0.1:8025/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`,
+    );
+    const resetSearchJson = (await resetSearchRes.json()) as MailpitListResponse;
+    const resetMailSummary = resetSearchJson.messages?.find((m) =>
+      m.Subject.includes('Reset your RustFS Cloud Admin password'),
+    );
+    expect(resetMailSummary?.ID).toBeDefined();
+    const resetMsgDetailRes = await fetch(
+      `http://127.0.0.1:8025/api/v1/message/${resetMailSummary?.ID}`,
+    );
+    const resetMsgDetail = (await resetMsgDetailRes.json()) as MailpitMessageDetail;
+    expect(resetMsgDetail.Text).toContain('This link expires in 15 minutes.');
+    expect(resetMsgDetail.HTML).toContain('This link expires in 15 minutes.');
+
+    const resetTokenRow = await db.query.authTokens.findFirst({
+      where: eq(authTokens.tokenHash, sha256Hex(resetToken)),
+    });
+    expect(resetTokenRow).toBeDefined();
+    if (!resetTokenRow) {
+      throw new Error('Expected resetTokenRow to exist');
+    }
+    const resetTtlMs = resetTokenRow.expiresAt.getTime() - resetTokenRow.createdAt.getTime();
+    expect(resetTtlMs).toBeGreaterThan(14 * 60 * 1000);
+    expect(resetTtlMs).toBeLessThanOrEqual(15 * 60 * 1000 + 2_000);
 
     const resetRes = await app.inject({
       method: 'POST',
@@ -736,5 +808,127 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('returns deterministic TOKEN_EXPIRED on multi-tab refresh of expired unrevoked sessions and rolls back register on transient mail failure', async () => {
+    const suffix = randomBytes(4).toString('hex');
+    const retryEmail = `mailfail-${suffix}@test.local`;
+    const expEmail = `expired-${suffix}@test.local`;
+    createdEmails.push(retryEmail, expEmail);
+
+    // 1. Transient mail failure during register() rolls back created user & rate-limit so retry succeeds
+    const sendMailSpy = vi
+      .spyOn(mailProvider, 'sendMail')
+      .mockRejectedValueOnce(new Error('Simulated transient SMTP failure'));
+
+    try {
+      const failedRegRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        payload: {
+          email: retryEmail,
+          password: 'StrongPassword123!',
+          fullName: 'Retryable Tenant',
+        },
+      });
+      expect(failedRegRes.statusCode).toBe(500);
+
+      const strandedUser = await db.query.users.findFirst({
+        where: eq(users.email, retryEmail),
+      });
+      expect(strandedUser).toBeUndefined();
+      expect(await redis.get(`auth:mail_rl:${retryEmail}`)).toBeNull();
+
+      const retryRegRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        payload: {
+          email: retryEmail,
+          password: 'StrongPassword123!',
+          fullName: 'Retryable Tenant',
+        },
+      });
+      expect(retryRegRes.statusCode).toBe(201);
+    } finally {
+      sendMailSpy.mockRestore();
+    }
+
+    // 2. Multi-tab refresh of an unrevoked expired session returns TOKEN_EXPIRED repeatedly without revoking other active devices
+    await authService.register({
+      email: expEmail,
+      password: 'StrongPassword123!',
+      fullName: 'Expired Session User',
+    });
+    const expVerifyToken = await waitForMailpitToken(expEmail);
+    await authService.verifyEmail({ token: expVerifyToken });
+
+    const activeDeviceRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      remoteAddress: '203.0.113.90',
+      headers: { 'user-agent': 'ActiveDesktop/1.0' },
+      payload: { email: expEmail, password: 'StrongPassword123!' },
+    });
+    const activeDeviceCookie = extractCookieValue(
+      activeDeviceRes.headers['set-cookie'],
+      'refresh_token',
+    );
+
+    const expiringDeviceRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      remoteAddress: '203.0.113.91',
+      headers: { 'user-agent': 'LaptopMultiTab/1.0' },
+      payload: { email: expEmail, password: 'StrongPassword123!' },
+    });
+    const expiredCookie = extractCookieValue(
+      expiringDeviceRes.headers['set-cookie'],
+      'refresh_token',
+    );
+
+    // Expire Laptop session while keeping revokedAt === null
+    await db
+      .update(authSessions)
+      .set({ expiresAt: new Date(Date.now() - 10_000) })
+      .where(eq(authSessions.refreshTokenHash, sha256Hex(expiredCookie)));
+
+    // Tab 1 refreshes expired session -> 401 TOKEN_EXPIRED
+    const tab1ExpiredRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/refresh',
+      remoteAddress: '203.0.113.91',
+      headers: {
+        origin: env.APP_URL,
+        cookie: `refresh_token=${expiredCookie}`,
+        'user-agent': 'LaptopMultiTab/1.0',
+      },
+    });
+    expect(tab1ExpiredRes.statusCode).toBe(401);
+    expect(tab1ExpiredRes.json().error.code).toBe('TOKEN_EXPIRED');
+
+    // Tab 2 refreshes same expired session -> still 401 TOKEN_EXPIRED (NOT TOKEN_REUSE_DETECTED)
+    const tab2ExpiredRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/refresh',
+      remoteAddress: '203.0.113.91',
+      headers: {
+        origin: env.APP_URL,
+        cookie: `refresh_token=${expiredCookie}`,
+        'user-agent': 'LaptopMultiTab/1.0',
+      },
+    });
+    expect(tab2ExpiredRes.statusCode).toBe(401);
+    expect(tab2ExpiredRes.json().error.code).toBe('TOKEN_EXPIRED');
+
+    const expUserRow = await db.query.users.findFirst({ where: eq(users.email, expEmail) });
+    if (!expUserRow) {
+      throw new Error('Expected expUserRow to exist');
+    }
+    expect(await redis.get(`jwt:bl:${expUserRow.id}`)).toBeNull();
+
+    const activeDeviceRow = await db.query.authSessions.findFirst({
+      where: eq(authSessions.refreshTokenHash, sha256Hex(activeDeviceCookie)),
+    });
+    expect(activeDeviceRow?.revokedAt).toBeNull();
   });
 });
