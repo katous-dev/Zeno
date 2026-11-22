@@ -1,0 +1,176 @@
+import 'reflect-metadata';
+import { randomBytes } from 'node:crypto';
+import { PassThrough } from 'node:stream';
+import { BadRequestException, Controller, Get, Post, Req } from '@nestjs/common';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Test } from '@nestjs/testing';
+import type { FastifyRequest } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { AppModule } from '../../app.module';
+import { loadEnv } from '../../config/env';
+import { RedisService } from '../../infrastructure/redis/redis.service';
+import { buildFastifyAdapter } from '../../main';
+import { AppError } from '../errors/app.error';
+import { GlobalExceptionFilter } from '../filters/global-exception.filter';
+
+@Controller('api/test')
+class SecurityTestController {
+  @Post('redact')
+  logSensitive(@Req() req: FastifyRequest) {
+    req.log.info(
+      {
+        payload: {
+          password: 'PlainPassword123!',
+          passwordHash: '$argon2id$v=19$supersecret',
+          secretKey: 'RFSK_SECRET_VALUE',
+          refreshToken: 'raw-refresh-token-value',
+        },
+      },
+      'sensitive test event',
+    );
+    return { ok: true };
+  }
+
+  @Get('app-error')
+  throwAppError() {
+    throw new AppError('BUCKET_NOT_EMPTY', 409, 'Bucket still has objects', { count: 3 });
+  }
+
+  @Get('zod-error')
+  throwZodError() {
+    z.object({ quotaBytes: z.number().positive() }).parse({ quotaBytes: -5 });
+  }
+
+  @Get('http-error')
+  throwHttpError() {
+    throw new BadRequestException('Invalid parameter');
+  }
+
+  @Get('unknown-error')
+  throwUnknownError() {
+    throw new Error('pg internal connection detail leaked');
+  }
+}
+
+describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
+  let app: NestFastifyApplication;
+  let logBuffer = '';
+  let redis: RedisService;
+
+  beforeAll(async () => {
+    const stream = new PassThrough();
+    stream.on('data', (chunk: Buffer) => {
+      logBuffer += chunk.toString('utf8');
+    });
+
+    const moduleRef = await Test.createTestingModule({
+      controllers: [SecurityTestController],
+    }).compile();
+
+    app = moduleRef.createNestApplication<NestFastifyApplication>(buildFastifyAdapter(stream));
+    app.useGlobalFilters(new GlobalExceptionFilter());
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+
+    redis = new RedisService(loadEnv());
+  });
+
+  afterAll(async () => {
+    if (redis) {
+      await redis.onModuleDestroy();
+    }
+    if (app) {
+      await app.close();
+    }
+  });
+
+  it('redacts authorization, cookie, password, passwordHash, secretKey, and refreshToken in Pino logs', async () => {
+    logBuffer = '';
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/test/redact',
+      headers: {
+        authorization: 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.secret',
+        cookie: 'refresh_token=super-secret-cookie-token',
+      },
+      payload: {},
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(logBuffer).toContain('[Redacted]');
+    expect(logBuffer).not.toContain('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.secret');
+    expect(logBuffer).not.toContain('super-secret-cookie-token');
+    expect(logBuffer).not.toContain('PlainPassword123!');
+    expect(logBuffer).not.toContain('$argon2id$v=19$supersecret');
+    expect(logBuffer).not.toContain('RFSK_SECRET_VALUE');
+    expect(logBuffer).not.toContain('raw-refresh-token-value');
+  });
+
+  it('maps AppError, ZodError, HttpException, and unknown Error to ApiErrorResponse without leaking internals', async () => {
+    const appErrRes = await app.inject({ method: 'GET', url: '/api/test/app-error' });
+    expect(appErrRes.statusCode).toBe(409);
+    expect(appErrRes.json()).toEqual({
+      error: {
+        code: 'BUCKET_NOT_EMPTY',
+        message: 'Bucket still has objects',
+        details: { count: 3 },
+      },
+    });
+
+    const zodErrRes = await app.inject({ method: 'GET', url: '/api/test/zod-error' });
+    expect(zodErrRes.statusCode).toBe(400);
+    expect(zodErrRes.json().error.code).toBe('VALIDATION_ERROR');
+
+    const httpErrRes = await app.inject({ method: 'GET', url: '/api/test/http-error' });
+    expect(httpErrRes.statusCode).toBe(400);
+    expect(httpErrRes.json()).toEqual({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid parameter',
+      },
+    });
+
+    const unknownRes = await app.inject({ method: 'GET', url: '/api/test/unknown-error' });
+    expect(unknownRes.statusCode).toBe(500);
+    expect(unknownRes.json()).toEqual({
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Internal server error',
+      },
+    });
+    expect(JSON.stringify(unknownRes.json())).not.toContain('pg internal');
+  });
+
+  it('executes RedisService setEx, get, setNxEx, eval, and del cleanly', async () => {
+    const key = `test:task2:${randomBytes(4).toString('hex')}`;
+    await redis.setEx(key, 30, 'v1');
+    expect(await redis.get(key)).toBe('v1');
+
+    const lockKey = `${key}:lock`;
+    expect(await redis.setNxEx(lockKey, 30, 'processing')).toBe(true);
+    expect(await redis.setNxEx(lockKey, 30, 'processing')).toBe(false);
+
+    const luaRes = await redis.eval('return redis.call("GET", KEYS[1])', 1, key);
+    expect(luaRes).toBe('v1');
+
+    await redis.del(key, lockKey);
+    expect(await redis.get(key)).toBeNull();
+  });
+
+  it('boots AppModule with DatabaseModule and RedisModule and cleanly closes pools on shutdown', async () => {
+    const fullModule = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    const fullApp = fullModule.createNestApplication<NestFastifyApplication>(buildFastifyAdapter());
+    fullApp.enableShutdownHooks();
+    await fullApp.init();
+    await fullApp.getHttpAdapter().getInstance().ready();
+
+    const healthRes = await fullApp.inject({ method: 'GET', url: '/api/health' });
+    expect(healthRes.statusCode).toBe(200);
+    expect(healthRes.json()).toEqual({ status: 'ok' });
+
+    await fullApp.close();
+  });
+});
