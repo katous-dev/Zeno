@@ -51,3 +51,9 @@ export const updateBucketPublicAccessSchema = z.object({
 });
 
 export type UpdateBucketPublicAccessInput = z.infer<typeof updateBucketPublicAccessSchema>;
+
+export const emptyBucketSchema = z.object({
+  confirmName: z.string().trim().min(1, 'Bucket confirmation name is required'),
+});
+
+export type EmptyBucketInput = z.infer<typeof emptyBucketSchema>;

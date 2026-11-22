@@ -58,3 +58,37 @@ export interface AuditLogDto {
   userAgent: string | null;
   createdAt: string;
 }
+
+export interface BucketDto {
+  id: string;
+  userId: string;
+  displayName: string;
+  rustfsBucketName: string;
+  quotaBytes: number;
+  usedBytesCached: number;
+  objectCountCached: number;
+  usageSyncedAt: string | null;
+  isPublicRead: boolean;
+  publicAccessBlock: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StorageOverviewDto {
+  totalUsedBytes: number;
+  totalAllocatedQuotaBytes: number;
+  totalObjectCount: number;
+  effectiveStorageLimitBytes: number;
+  maxBuckets: number;
+  activeBucketCount: number;
+  maxAccessKeys: number;
+  activeAccessKeyCount: number;
+  maxFileSizeBytes: number;
+  planCode: string;
+  planName: string;
+  isOverQuota: boolean;
+  s3Endpoint: string;
+  s3Region: string;
+  bucketPrefix: string;
+  lastSyncedAt: string | null;
+}
