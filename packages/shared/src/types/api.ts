@@ -45,3 +45,16 @@ export interface AuthUser {
   role: UserRole;
   bucketPrefix: string;
 }
+
+export interface AuditLogDto {
+  id: string;
+  actorUserId: string | null;
+  targetUserId: string | null;
+  action: string;
+  resourceType: string;
+  resourceId: string | null;
+  metadata: Record<string, unknown>;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}

@@ -13,7 +13,13 @@ import {
   DatabaseModule,
   type DrizzleDb,
 } from '../../../infrastructure/database/database.module';
-import { authSessions, authTokens, plans, users } from '../../../infrastructure/database/schema';
+import {
+  auditLogs,
+  authSessions,
+  authTokens,
+  plans,
+  users,
+} from '../../../infrastructure/database/schema';
 import { MAIL_PROVIDER, type MailProvider } from '../../../infrastructure/mail/mail.interface';
 import { MailModule } from '../../../infrastructure/mail/mail.module';
 import { ResendMailProvider } from '../../../infrastructure/mail/resend-mail.provider';
@@ -164,6 +170,7 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
         });
         if (existing) {
           await redis.del(`jwt:bl:${existing.id}`, `auth:mail_rl:${email}`);
+          await db.delete(auditLogs).where(eq(auditLogs.targetUserId, existing.id));
           await db.delete(users).where(eq(users.id, existing.id));
         }
       }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   type ApiErrorResponse,
+  type AuditLogDto,
   type ErrorCode,
   type PaginatedResponse,
   bucketDisplayNameSchema,
@@ -8,6 +9,7 @@ import {
   createBucketSchema,
   folderPrefixSchema,
   initMultipartSchema,
+  listAuditLogsQuerySchema,
   loginSchema,
   objectKeySchema,
   registerSchema,
@@ -121,6 +123,26 @@ describe('shared validation schemas', () => {
     ).toBe(true);
 
     const page: PaginatedResponse<{ id: string }> = { data: [{ id: '1' }], nextCursor: null };
+    const auditEntry: AuditLogDto = {
+      id: '42',
+      actorUserId: null,
+      targetUserId: null,
+      action: 'auth.token_reuse_detected',
+      resourceType: 'auth_session',
+      resourceId: null,
+      metadata: {},
+      ipAddress: null,
+      userAgent: null,
+      createdAt: '2026-11-22T00:00:00.000Z',
+    };
+    expect(auditEntry.id).toBe('42');
+    expect(listAuditLogsQuerySchema.parse({})).toEqual({ limit: 50 });
+    expect(listAuditLogsQuerySchema.safeParse({ cursor: '123', limit: '25' }).success).toBe(true);
+    expect(listAuditLogsQuerySchema.safeParse({ cursor: '0' }).success).toBe(false);
+    expect(listAuditLogsQuerySchema.safeParse({ cursor: 'abc' }).success).toBe(false);
+    expect(
+      listAuditLogsQuerySchema.safeParse({ cursor: '99999999999999999999999' }).success,
+    ).toBe(false);
     const code: ErrorCode = 'BUCKET_NOT_EMPTY';
     const err: ApiErrorResponse = { error: { code, message: 'Bucket is not empty' } };
     expect(page.data).toHaveLength(1);

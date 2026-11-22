@@ -21,6 +21,7 @@ import { MAIL_PROVIDER, type MailProvider } from '../../infrastructure/mail/mail
 import { RedisService } from '../../infrastructure/redis/redis.service';
 import { buildTenantIamPolicy } from '../../infrastructure/rustfs/policy-builder';
 import { RustfsAdminService } from '../../infrastructure/rustfs/rustfs-admin.client';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
 
 export type { AuthUser };
 
@@ -107,6 +108,7 @@ export class AuthService {
     private readonly rustfsAdmin: RustfsAdminService,
     @Inject(MAIL_PROVIDER) private readonly mailProvider: MailProvider,
     @Inject(ENV_CONFIG) private readonly env: EnvConfig,
+    @Inject(AuditLogsService) private readonly auditLogsService: AuditLogsService,
   ) {
     this.appUrl = env.APP_URL.replace(/\/+$/, '');
   }
@@ -535,6 +537,20 @@ export class AuthService {
       .where(and(eq(authSessions.userId, session.userId), isNull(authSessions.revokedAt)));
 
     await this.redis.setEx(`jwt:bl:${session.userId}`, JWT_BLACKLIST_TTL_SECONDS, '1');
+
+    await this.auditLogsService.record({
+      actorUserId: session.userId,
+      targetUserId: session.userId,
+      action: 'auth.token_reuse_detected',
+      resourceType: 'auth_session',
+      resourceId: session.id,
+      metadata: {
+        sessionIpAddress: session.ipAddress,
+        revokedAt: session.revokedAt?.toISOString() ?? null,
+      },
+      ipAddress: currentIp ?? undefined,
+      userAgent: currentUa ?? undefined,
+    });
 
     throw new AppError(
       'TOKEN_REUSE_DETECTED',
