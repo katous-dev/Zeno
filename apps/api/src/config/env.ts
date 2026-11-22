@@ -4,6 +4,8 @@ import { Global, Module } from '@nestjs/common';
 import { z } from 'zod';
 
 const DEV_JWT_FALLBACK = 'dev-only-jwt-access-secret-at-least-32-chars';
+const DEV_SUPER_ADMIN_PASSWORD = 'ChangeMe123!';
+const DEV_RUSTFS_SECRET_KEY = 'rustfsadmin';
 
 export const envSchema = z
   .object({
@@ -19,10 +21,10 @@ export const envSchema = z
     RUSTFS_PUBLIC_ENDPOINT: z.string().url().default('http://localhost:9000'),
     RUSTFS_REGION: z.string().min(1).default('us-east-1'),
     RUSTFS_ACCESS_KEY: z.string().min(1).default('rustfsadmin'),
-    RUSTFS_SECRET_KEY: z.string().min(1).default('rustfsadmin'),
+    RUSTFS_SECRET_KEY: z.string().min(1).default(DEV_RUSTFS_SECRET_KEY),
     JWT_ACCESS_SECRET: z.string().min(32).default(DEV_JWT_FALLBACK),
     SUPER_ADMIN_EMAIL: z.string().trim().toLowerCase().email().default('admin@rustfs.local'),
-    SUPER_ADMIN_PASSWORD: z.string().min(8).default('ChangeMe123!'),
+    SUPER_ADMIN_PASSWORD: z.string().min(8).default(DEV_SUPER_ADMIN_PASSWORD),
     SUPER_ADMIN_NAME: z.string().trim().min(1).default('Super Admin'),
     MAIL_PROVIDER: z.enum(['smtp', 'resend']).default('smtp'),
     MAIL_FROM: z.string().email().default('noreply@rustfs.local'),
@@ -31,11 +33,28 @@ export const envSchema = z
     RESEND_API_KEY: z.string().optional().default(''),
   })
   .superRefine((val, ctx) => {
-    if (val.NODE_ENV === 'production' && val.JWT_ACCESS_SECRET === DEV_JWT_FALLBACK) {
+    if (val.NODE_ENV !== 'production') {
+      return;
+    }
+    if (val.JWT_ACCESS_SECRET === DEV_JWT_FALLBACK) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['JWT_ACCESS_SECRET'],
         message: 'JWT_ACCESS_SECRET must be explicitly configured in production',
+      });
+    }
+    if (val.SUPER_ADMIN_PASSWORD === DEV_SUPER_ADMIN_PASSWORD) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['SUPER_ADMIN_PASSWORD'],
+        message: 'SUPER_ADMIN_PASSWORD must not use the development default in production',
+      });
+    }
+    if (val.RUSTFS_SECRET_KEY === DEV_RUSTFS_SECRET_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['RUSTFS_SECRET_KEY'],
+        message: 'RUSTFS_SECRET_KEY must not use the development default in production',
       });
     }
   });

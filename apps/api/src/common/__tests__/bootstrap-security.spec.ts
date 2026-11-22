@@ -1,14 +1,23 @@
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { PassThrough } from 'node:stream';
-import { BadRequestException, Controller, Get, Post, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  InternalServerErrorException,
+  Post,
+  Req,
+} from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import type { FastifyRequest } from 'fastify';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { z } from 'zod';
+import { ZodError, z } from 'zod';
 import { AppModule } from '../../app.module';
 import { loadEnv } from '../../config/env';
+import { PG_POOL } from '../../infrastructure/database/database.module';
 import { RedisService } from '../../infrastructure/redis/redis.service';
 import { buildFastifyAdapter } from '../../main';
 import { AppError } from '../errors/app.error';
@@ -45,6 +54,18 @@ class SecurityTestController {
   @Get('http-error')
   throwHttpError() {
     throw new BadRequestException('Invalid parameter');
+  }
+
+  @Get('http-500-error')
+  throwHttp500Error() {
+    throw new InternalServerErrorException('sensitive db host 10.0.1.9');
+  }
+
+  @Get('auth-domain-error')
+  throwAuthDomainError() {
+    throw Object.assign(new Error('Refresh token reuse detected'), {
+      code: 'TOKEN_REUSE_DETECTED' as const,
+    });
   }
 
   @Get('unknown-error')
@@ -131,6 +152,27 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
       },
     });
 
+    const authDomainRes = await app.inject({ method: 'GET', url: '/api/test/auth-domain-error' });
+    expect(authDomainRes.statusCode).toBe(401);
+    expect(authDomainRes.json()).toEqual({
+      error: {
+        code: 'TOKEN_REUSE_DETECTED',
+        message: 'Refresh token reuse detected',
+      },
+    });
+
+    logBuffer = '';
+    const http500Res = await app.inject({ method: 'GET', url: '/api/test/http-500-error' });
+    expect(http500Res.statusCode).toBe(500);
+    expect(http500Res.json()).toEqual({
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Internal server error',
+      },
+    });
+    expect(JSON.stringify(http500Res.json())).not.toContain('10.0.1.9');
+    expect(logBuffer).toContain('"level":50');
+
     const unknownRes = await app.inject({ method: 'GET', url: '/api/test/unknown-error' });
     expect(unknownRes.statusCode).toBe(500);
     expect(unknownRes.json()).toEqual({
@@ -167,10 +209,40 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
     await fullApp.init();
     await fullApp.getHttpAdapter().getInstance().ready();
 
+    const pool = fullModule.get<Pool>(PG_POOL);
+    expect(pool.listenerCount('error')).toBeGreaterThan(0);
+    expect(() => pool.emit('error', new Error('idle client disconnected'))).not.toThrow();
+
     const healthRes = await fullApp.inject({ method: 'GET', url: '/api/health' });
     expect(healthRes.statusCode).toBe(200);
     expect(healthRes.json()).toEqual({ status: 'ok' });
 
     await fullApp.close();
+  });
+
+  it('rejects dev default secrets in production env validation', () => {
+    let caught: unknown;
+    try {
+      loadEnv({ NODE_ENV: 'production' });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ZodError);
+    const issuePaths = (caught as ZodError).issues.map((i) => i.path.join('.'));
+    expect(issuePaths).toEqual(
+      expect.arrayContaining([
+        'JWT_ACCESS_SECRET',
+        'SUPER_ADMIN_PASSWORD',
+        'RUSTFS_SECRET_KEY',
+      ]),
+    );
+
+    const validProd = loadEnv({
+      NODE_ENV: 'production',
+      JWT_ACCESS_SECRET: 'prod-jwt-secret-key-with-at-least-32-characters',
+      SUPER_ADMIN_PASSWORD: 'StrongProdPassword!99',
+      RUSTFS_SECRET_KEY: 'prod-rustfs-secret-key',
+    });
+    expect(validProd.NODE_ENV).toBe('production');
   });
 });

@@ -10,21 +10,28 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import { AppError } from '../errors/app.error';
 
-const DOMAIN_CODE_STATUS: Partial<Record<ErrorCode, number>> = {
+const DOMAIN_CODE_STATUS: Record<ErrorCode, number> = {
   VALIDATION_ERROR: 400,
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
-  OBJECT_NOT_FOUND: 404,
   CONFLICT: 409,
+  RATE_LIMITED: 429,
+  INVALID_CREDENTIALS: 401,
+  EMAIL_NOT_VERIFIED: 403,
+  ACCOUNT_SUSPENDED: 403,
+  TOKEN_EXPIRED: 401,
+  TOKEN_REUSE_DETECTED: 401,
+  CSRF_ORIGIN_MISMATCH: 403,
   BUCKET_NOT_EMPTY: 409,
   BUCKET_ALREADY_EXISTS: 409,
-  QUOTA_EXCEEDED: 403,
   BUCKET_LIMIT_REACHED: 403,
   ACCESS_KEY_LIMIT_REACHED: 403,
+  QUOTA_EXCEEDED: 403,
   FILE_TOO_LARGE: 413,
-  RATE_LIMITED: 429,
+  OBJECT_NOT_FOUND: 404,
   STORAGE_UNAVAILABLE: 502,
+  INTERNAL_ERROR: 500,
 };
 
 function mapHttpStatusToErrorCode(status: number): ErrorCode {
@@ -54,12 +61,26 @@ function isErrorCode(value: unknown): value is ErrorCode {
 export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalExceptionFilter.name);
 
+  private logServerError(req: FastifyRequest | undefined, exception: unknown): void {
+    if (req?.log) {
+      req.log.error({ err: exception }, 'Unhandled exception');
+    } else {
+      this.logger.error(
+        exception instanceof Error ? exception.message : 'Unhandled exception',
+        exception instanceof Error ? exception.stack : undefined,
+      );
+    }
+  }
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const req = ctx.getRequest<FastifyRequest>();
     const reply = ctx.getResponse<FastifyReply>();
 
     if (exception instanceof AppError) {
+      if (exception.status >= 500) {
+        this.logServerError(req, exception);
+      }
       const body: ApiErrorResponse = {
         error: {
           code: exception.code,
@@ -91,12 +112,15 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       const domainCode = (exception as { code: ErrorCode }).code;
       const status =
         typeof (exception as { status?: unknown }).status === 'number'
-          ? ((exception as unknown as { status: number }).status)
-          : (DOMAIN_CODE_STATUS[domainCode] ?? 500);
+          ? (exception as unknown as { status: number }).status
+          : DOMAIN_CODE_STATUS[domainCode];
+      if (status >= 500) {
+        this.logServerError(req, exception);
+      }
       const body: ApiErrorResponse = {
         error: {
           code: domainCode,
-          message: exception.message,
+          message: domainCode === 'INTERNAL_ERROR' ? 'Internal server error' : exception.message,
         },
       };
       void reply.status(status).send(body);
@@ -105,14 +129,29 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
+      if (status >= 500) {
+        this.logServerError(req, exception);
+        const body: ApiErrorResponse = {
+          error: {
+            code: 'INTERNAL_ERROR',
+            message: 'Internal server error',
+          },
+        };
+        void reply.status(status).send(body);
+        return;
+      }
+
       const rawResponse = exception.getResponse();
+      const rawMessage =
+        typeof rawResponse === 'object' && rawResponse !== null && 'message' in rawResponse
+          ? (rawResponse as { message: unknown }).message
+          : undefined;
       const message =
-        typeof rawResponse === 'object' &&
-        rawResponse !== null &&
-        'message' in rawResponse &&
-        typeof (rawResponse as { message: unknown }).message === 'string'
-          ? (rawResponse as { message: string }).message
-          : exception.message;
+        typeof rawMessage === 'string'
+          ? rawMessage
+          : Array.isArray(rawMessage)
+            ? rawMessage.join('; ')
+            : exception.message;
 
       const body: ApiErrorResponse = {
         error: {
@@ -124,14 +163,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    if (req?.log) {
-      req.log.error({ err: exception }, 'Unhandled exception');
-    } else {
-      this.logger.error(
-        exception instanceof Error ? exception.message : 'Unhandled exception',
-        exception instanceof Error ? exception.stack : undefined,
-      );
-    }
+    this.logServerError(req, exception);
 
     const body: ApiErrorResponse = {
       error: {
