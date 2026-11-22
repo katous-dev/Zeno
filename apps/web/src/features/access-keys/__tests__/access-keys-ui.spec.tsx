@@ -13,10 +13,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import AuditLogsPage from '@/app/(admin)/audit-logs/page';
-import AdminLayout from '@/app/(admin)/layout';
-import SystemPage from '@/app/(admin)/system/page';
-import TenantsPage from '@/app/(admin)/tenants/page';
+import AuditLogsPage from '@/app/(portal)/audit-logs/page';
+import PortalLayout from '@/app/(portal)/layout';
+import SystemPage from '@/app/(portal)/system/page';
+import TenantsPage from '@/app/(portal)/tenants/page';
 import AccessKeysPage from '@/app/(portal)/access-keys/page';
 import { API_BASE_URL, clearAccessToken, setAccessToken } from '@/lib/api-client';
 import { AuthProvider } from '@/lib/auth-context';
@@ -26,13 +26,16 @@ import { OneTimeSecretModal } from '../one-time-secret-modal';
 
 const replaceMock = vi.fn();
 const pushMock = vi.fn();
+const prefetchMock = vi.fn();
+let mockPathname = '/access-keys';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
     push: pushMock,
     replace: replaceMock,
+    prefetch: prefetchMock,
   }),
-  usePathname: () => '/access-keys',
+  usePathname: () => mockPathname,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -258,6 +261,8 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
   beforeEach(() => {
     replaceMock.mockReset();
     pushMock.mockReset();
+    prefetchMock.mockReset();
+    mockPathname = '/access-keys';
     setAccessToken('valid-test-jwt', false);
   });
 
@@ -458,7 +463,8 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     });
   });
 
-  it('AdminLayout redirects unauthenticated users to /login, non-super_admin users to /overview, and renders SystemPage for super_admin', async () => {
+  it('PortalLayout enforces requireAdmin on /system (redirects unauthenticated to /login, non-super_admin to /overview, and renders SystemPage for super_admin)', async () => {
+    mockPathname = '/system';
     // 1) Non-admin user -> redirected to /overview, admin content never mounted
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -471,9 +477,9 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     const { FullAppWrapper: UserWrapper } = createQueryWrapper();
     render(
       <UserWrapper>
-        <AdminLayout>
+        <PortalLayout>
           <div>Secret Admin Area</div>
-        </AdminLayout>
+        </PortalLayout>
       </UserWrapper>,
     );
 
@@ -491,9 +497,9 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     const { FullAppWrapper: UnauthWrapper } = createQueryWrapper();
     render(
       <UnauthWrapper>
-        <AdminLayout>
+        <PortalLayout>
           <div>Secret Admin Area</div>
-        </AdminLayout>
+        </PortalLayout>
       </UnauthWrapper>,
     );
 
@@ -522,9 +528,9 @@ describe('Task 13: Access Keys UI & Super Admin Portal Screens', () => {
     const { FullAppWrapper: AdminWrapper } = createQueryWrapper();
     render(
       <AdminWrapper>
-        <AdminLayout>
+        <PortalLayout>
           <SystemPage />
-        </AdminLayout>
+        </PortalLayout>
       </AdminWrapper>,
     );
 

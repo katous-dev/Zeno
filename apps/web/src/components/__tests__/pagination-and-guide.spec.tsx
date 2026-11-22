@@ -12,11 +12,15 @@ import { UiProvider } from '@/lib/ui-context';
 import { TablePagination } from '../table-pagination';
 
 let currentMockPathname = '/guide';
+const pushMock = vi.fn();
+const replaceMock = vi.fn();
+const prefetchMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
-    push: vi.fn(),
-    replace: vi.fn(),
+    push: pushMock,
+    replace: replaceMock,
+    prefetch: prefetchMock,
   }),
   usePathname: () => currentMockPathname,
   useSearchParams: () => new URLSearchParams(),
@@ -105,6 +109,9 @@ describe('TablePagination & Integration Guide Screen', () => {
   beforeEach(() => {
     setAccessToken('valid-test-jwt');
     currentMockPathname = '/guide';
+    pushMock.mockReset();
+    replaceMock.mockReset();
+    prefetchMock.mockReset();
   });
 
   afterEach(() => {
@@ -242,5 +249,112 @@ describe('TablePagination & Integration Guide Screen', () => {
       fireEvent.click(screen.getByRole('button', { name: /Sao chép mã nguồn SDK/i }));
     });
     expect(writeTextSpy).toHaveBeenCalledWith(expect.stringContaining('boto3.client'));
+  });
+
+  it('guards /tenants under unified PortalLayout for non-admin users, prefetches queries on sidebar hover, and prefetches next cursor page on Trang sau hover', async () => {
+    // (a) Non-admin user visiting /tenants under PortalLayout redirects to /overview without mounting children
+    currentMockPathname = '/tenants';
+    const seenUrls: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url === `${API_BASE_URL}/api/auth/me`) {
+        return jsonResponse(200, SAMPLE_USER_ME);
+      }
+      if (url === `${API_BASE_URL}/api/buckets/overview`) {
+        return jsonResponse(200, SAMPLE_OVERVIEW);
+      }
+      if (url === `${API_BASE_URL}/api/buckets`) {
+        return jsonResponse(200, { data: TWELVE_BUCKETS.slice(0, 2), nextCursor: null });
+      }
+      if (url === `${API_BASE_URL}/api/admin/system`) {
+        return jsonResponse(200, { clusterHealthy: true });
+      }
+      return jsonResponse(404, {});
+    }) as typeof fetch;
+
+    const Wrapper = createFullWrapper();
+    render(
+      <Wrapper>
+        <PortalLayout>
+          <div>Admin Only Tenants Content</div>
+        </PortalLayout>
+      </Wrapper>,
+    );
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/overview');
+    });
+    expect(screen.queryByText('Admin Only Tenants Content')).toBeNull();
+
+    cleanup();
+
+    // (b) Hovering sidebar links in AppShell prefetches route + API query into TanStack Query cache
+    currentMockPathname = '/guide';
+    seenUrls.length = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url === `${API_BASE_URL}/api/auth/me`) {
+        return jsonResponse(200, { ...SAMPLE_USER_ME, role: 'super_admin' });
+      }
+      if (url === `${API_BASE_URL}/api/buckets/overview`) {
+        return jsonResponse(200, SAMPLE_OVERVIEW);
+      }
+      if (url === `${API_BASE_URL}/api/buckets`) {
+        return jsonResponse(200, { data: TWELVE_BUCKETS.slice(0, 2), nextCursor: null });
+      }
+      if (url === `${API_BASE_URL}/api/access-keys`) {
+        return jsonResponse(200, { data: [], nextCursor: null });
+      }
+      if (url === `${API_BASE_URL}/api/admin/system`) {
+        return jsonResponse(200, { clusterHealthy: true });
+      }
+      return jsonResponse(404, {});
+    }) as typeof fetch;
+
+    const AdminWrapper = createFullWrapper();
+    render(
+      <AdminWrapper>
+        <PortalLayout>
+          <div>Guide View</div>
+        </PortalLayout>
+      </AdminWrapper>,
+    );
+
+    const keysLink = await screen.findByRole('link', { name: 'Access Keys' });
+    const systemLink = screen.getByRole('link', { name: 'Cluster Overview' });
+
+    fireEvent.mouseEnter(keysLink);
+    fireEvent.mouseEnter(systemLink);
+
+    await waitFor(() => {
+      expect(prefetchMock).toHaveBeenCalledWith('/access-keys');
+      expect(prefetchMock).toHaveBeenCalledWith('/system');
+      expect(seenUrls).toContain(`${API_BASE_URL}/api/access-keys`);
+      expect(seenUrls).toContain(`${API_BASE_URL}/api/admin/system`);
+    });
+
+    cleanup();
+
+    // (c) Hovering "Trang sau" on TablePagination triggers onPrefetchNextServerPage when hasMoreServerPages=true
+    const onPrefetchNext = vi.fn();
+    render(
+      <TablePagination
+        currentPage={1}
+        totalItems={10}
+        pageSize={10}
+        hasMoreServerPages={true}
+        isLoadingNextPage={false}
+        onPageChange={vi.fn()}
+        onLoadNextServerPage={vi.fn()}
+        onPrefetchNextServerPage={onPrefetchNext}
+      />,
+    );
+
+    fireEvent.mouseEnter(screen.getByRole('button', { name: 'Trang sau' }));
+    expect(onPrefetchNext).toHaveBeenCalledTimes(1);
   });
 });

@@ -14,6 +14,7 @@ export interface TablePaginationProps {
   hasMoreServerPages?: boolean;
   isLoadingNextPage?: boolean;
   onLoadNextServerPage?: () => void;
+  onPrefetchNextServerPage?: () => void;
   totalPagesOverride?: number;
   rangeStartOverride?: number;
   rangeEndOverride?: number;
@@ -53,6 +54,7 @@ export function TablePagination({
   hasMoreServerPages = false,
   isLoadingNextPage = false,
   onLoadNextServerPage,
+  onPrefetchNextServerPage,
   totalPagesOverride,
   rangeStartOverride,
   rangeEndOverride,
@@ -165,6 +167,16 @@ export function TablePagination({
         <button
           type="button"
           disabled={!canGoNext}
+          onMouseEnter={() => {
+            if (canGoNextServer && !isLoadingNextPage && onPrefetchNextServerPage) {
+              onPrefetchNextServerPage();
+            }
+          }}
+          onFocus={() => {
+            if (canGoNextServer && !isLoadingNextPage && onPrefetchNextServerPage) {
+              onPrefetchNextServerPage();
+            }
+          }}
           onClick={() => {
             if (canGoNextLoaded) {
               onPageChange(safePage + 1);

@@ -441,10 +441,18 @@ export function TenantsScreen() {
               setCurrentPage(1);
             }}
             onLoadNextServerPage={() => {
+              if (tenantsQuery.isFetchingNextPage) {
+                return;
+              }
               void tenantsQuery.fetchNextPage().then((res) => {
                 const nextCount = res.data?.pages.length ?? pages.length;
                 setCurrentPage(nextCount);
               });
+            }}
+            onPrefetchNextServerPage={() => {
+              if (tenantsQuery.hasNextPage && !tenantsQuery.isFetchingNextPage) {
+                void tenantsQuery.fetchNextPage();
+              }
             }}
           />
         )}

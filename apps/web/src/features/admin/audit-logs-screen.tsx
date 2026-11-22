@@ -305,6 +305,9 @@ export function AuditLogsScreen() {
               setCurrentPage(1);
             }}
             onLoadNextServerPage={() => {
+              if (auditQuery.isFetchingNextPage) {
+                return;
+              }
               void auditQuery.fetchNextPage().then((res) => {
                 if (!isClientFiltered) {
                   const nextCount = res.data?.pages.length ?? pages.length;
@@ -313,6 +316,11 @@ export function AuditLogsScreen() {
                   setCurrentPage((prev) => prev + 1);
                 }
               });
+            }}
+            onPrefetchNextServerPage={() => {
+              if (auditQuery.hasNextPage && !auditQuery.isFetchingNextPage) {
+                void auditQuery.fetchNextPage();
+              }
             }}
           />
         )}

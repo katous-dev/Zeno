@@ -1,5 +1,16 @@
 'use client';
 
+import type {
+  AccessKeyDto,
+  AdminSystemStatsDto,
+  AuditLogDto,
+  BucketDto,
+  PaginatedResponse,
+  PlanDto,
+  StorageOverviewDto,
+  TenantSummaryDto,
+} from '@rustfs-cloud/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   Boxes,
@@ -14,11 +25,26 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import { QuotaBar } from './quota-bar';
 import { SkeletonRow } from './skeleton-row';
 import { TopBar } from './top-bar';
+
+export function isAdminPathname(pathname: string | null): boolean {
+  if (!pathname) {
+    return false;
+  }
+  return (
+    pathname === '/system' ||
+    pathname.startsWith('/system/') ||
+    pathname === '/tenants' ||
+    pathname.startsWith('/tenants/') ||
+    pathname === '/audit-logs' ||
+    pathname.startsWith('/audit-logs/')
+  );
+}
 
 export interface AppShellProps {
   children: ReactNode;
@@ -50,8 +76,91 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user, isLoading } = useAuth();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const effectiveRequireAdmin = requireAdmin || isAdminPathname(pathname);
+
+  const prefetchForHref = useCallback(
+    (href: string) => {
+      router.prefetch?.(href);
+      if (!user) {
+        return;
+      }
+
+      if (href === '/overview' || href === '/buckets' || href === '/browser' || href === '/guide') {
+        void queryClient.prefetchQuery({
+          queryKey: ['/api/buckets'],
+          queryFn: () => apiFetch<PaginatedResponse<BucketDto>>('/api/buckets'),
+          staleTime: 30_000,
+        });
+        void queryClient.prefetchQuery({
+          queryKey: ['/api/buckets/overview'],
+          queryFn: () => apiFetch<StorageOverviewDto>('/api/buckets/overview'),
+          staleTime: 30_000,
+        });
+        return;
+      }
+
+      if (href === '/access-keys') {
+        void queryClient.prefetchQuery({
+          queryKey: ['/api/access-keys'],
+          queryFn: () => apiFetch<PaginatedResponse<AccessKeyDto>>('/api/access-keys'),
+          staleTime: 30_000,
+        });
+        void queryClient.prefetchQuery({
+          queryKey: ['/api/buckets'],
+          queryFn: () => apiFetch<PaginatedResponse<BucketDto>>('/api/buckets'),
+          staleTime: 30_000,
+        });
+        return;
+      }
+
+      if (user.role !== 'super_admin') {
+        return;
+      }
+
+      if (href === '/system') {
+        void queryClient.prefetchQuery({
+          queryKey: ['/api/admin/system'],
+          queryFn: () => apiFetch<AdminSystemStatsDto>('/api/admin/system'),
+          staleTime: 15_000,
+        });
+        return;
+      }
+
+      if (href === '/tenants') {
+        void queryClient.prefetchQuery({
+          queryKey: ['/api/admin/plans'],
+          queryFn: () => apiFetch<PlanDto[]>('/api/admin/plans'),
+          staleTime: 30_000,
+        });
+        void queryClient.prefetchInfiniteQuery({
+          queryKey: ['/api/admin/tenants', '', 10],
+          initialPageParam: undefined as string | undefined,
+          queryFn: () =>
+            apiFetch<PaginatedResponse<TenantSummaryDto>>('/api/admin/tenants?limit=10'),
+          getNextPageParam: (lastPage: PaginatedResponse<TenantSummaryDto>) =>
+            lastPage.nextCursor ?? undefined,
+          staleTime: 30_000,
+        });
+        return;
+      }
+
+      if (href === '/audit-logs') {
+        void queryClient.prefetchInfiniteQuery({
+          queryKey: ['/api/admin/audit-logs', '', 10],
+          initialPageParam: undefined as string | undefined,
+          queryFn: () =>
+            apiFetch<PaginatedResponse<AuditLogDto>>('/api/admin/audit-logs?limit=10'),
+          getNextPageParam: (lastPage: PaginatedResponse<AuditLogDto>) =>
+            lastPage.nextCursor ?? undefined,
+          staleTime: 15_000,
+        });
+      }
+    },
+    [router, queryClient, user],
+  );
 
   useEffect(() => {
     if (isLoading || !requireAuth) {
@@ -61,12 +170,12 @@ export function AppShell({
       router.replace('/login');
       return;
     }
-    if (requireAdmin && user.role !== 'super_admin') {
+    if (effectiveRequireAdmin && user.role !== 'super_admin') {
       router.replace('/overview');
     }
-  }, [isLoading, requireAuth, requireAdmin, user, router]);
+  }, [isLoading, requireAuth, effectiveRequireAdmin, user, router]);
 
-  if (requireAuth && (isLoading || !user || (requireAdmin && user.role !== 'super_admin'))) {
+  if (requireAuth && (isLoading || !user || (effectiveRequireAdmin && user.role !== 'super_admin'))) {
     return (
       <div
         className="min-h-dvh w-full flex flex-col p-6 gap-4"
@@ -183,6 +292,8 @@ export function AppShell({
                   <Link
                     key={item.href}
                     href={item.href}
+                    onMouseEnter={() => prefetchForHref(item.href)}
+                    onFocus={() => prefetchForHref(item.href)}
                     onClick={() => setMobileNavOpen(false)}
                     aria-current={active ? 'page' : undefined}
                     className={`md-nav-item w-full min-h-11 flex items-center gap-3 px-3.5 py-2.5 text-sm ${
@@ -218,6 +329,8 @@ export function AppShell({
                       <Link
                         key={item.href}
                         href={item.href}
+                        onMouseEnter={() => prefetchForHref(item.href)}
+                        onFocus={() => prefetchForHref(item.href)}
                         onClick={() => setMobileNavOpen(false)}
                         aria-current={active ? 'page' : undefined}
                         className={`md-nav-item w-full min-h-11 flex items-center gap-3 px-3.5 py-2.5 text-sm ${
