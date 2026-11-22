@@ -36,25 +36,40 @@ export const envSchema = z
     if (val.NODE_ENV !== 'production') {
       return;
     }
-    if (val.JWT_ACCESS_SECRET === DEV_JWT_FALLBACK) {
+    if (
+      val.DATABASE_URL.includes('rustfs_cloud_dev') ||
+      val.DATABASE_URL.includes('replace-with-strong-postgres-password') ||
+      /replace-with-/i.test(val.DATABASE_URL)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['DATABASE_URL'],
+        message: 'DATABASE_URL must not use development or placeholder credentials in production',
+      });
+    }
+    if (val.JWT_ACCESS_SECRET === DEV_JWT_FALLBACK || /^replace-with-/i.test(val.JWT_ACCESS_SECRET)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['JWT_ACCESS_SECRET'],
         message: 'JWT_ACCESS_SECRET must be explicitly configured in production',
       });
     }
-    if (val.SUPER_ADMIN_PASSWORD === DEV_SUPER_ADMIN_PASSWORD) {
+    if (
+      val.SUPER_ADMIN_PASSWORD === DEV_SUPER_ADMIN_PASSWORD ||
+      val.SUPER_ADMIN_PASSWORD === 'ReplaceWithStrongAdminPass2026!' ||
+      /^replace[-_]?with/i.test(val.SUPER_ADMIN_PASSWORD)
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['SUPER_ADMIN_PASSWORD'],
-        message: 'SUPER_ADMIN_PASSWORD must not use the development default in production',
+        message: 'SUPER_ADMIN_PASSWORD must not use development or placeholder values in production',
       });
     }
-    if (val.RUSTFS_SECRET_KEY === DEV_RUSTFS_SECRET_KEY) {
+    if (val.RUSTFS_SECRET_KEY === DEV_RUSTFS_SECRET_KEY || /^replace-with-/i.test(val.RUSTFS_SECRET_KEY)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['RUSTFS_SECRET_KEY'],
-        message: 'RUSTFS_SECRET_KEY must not use the development default in production',
+        message: 'RUSTFS_SECRET_KEY must not use development or placeholder values in production',
       });
     }
   });

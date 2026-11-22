@@ -544,9 +544,9 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     });
     expect(remainingActive).toHaveLength(0);
 
-    // Redis JWT blacklist key must exist with ~900s TTL and block JwtAuthGuard immediately
+    // Redis JWT blacklist key must hold millisecond cutoff with ~900s TTL and block pre-cutoff JWT immediately
     const blVal = await redis.get(`jwt:bl:${userRow.id}`);
-    expect(blVal).not.toBeNull();
+    expect(blVal).toMatch(/^\d{13,}$/);
     const blTtl = Number(
       await redis.eval('return redis.call("TTL", KEYS[1])', 1, `jwt:bl:${userRow.id}`),
     );
@@ -561,8 +561,7 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     expect(meAfterReuseRes.statusCode).toBe(401);
     expect(meAfterReuseRes.json().error.code).toBe('UNAUTHORIZED');
 
-    // Scenario B: Reuse AFTER 5s even from SAME IP and SAME User-Agent
-    await redis.del(`jwt:bl:${userRow.id}`);
+    // Scenario B: Immediate re-login works WITHOUT deleting jwt:bl:<userId>, then reuse AFTER 5s revokes again
     const loginB = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
@@ -570,7 +569,26 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
       headers: { 'user-agent': userAgent },
       payload: { email, password: 'StrongPassword123!' },
     });
+    expect(loginB.statusCode).toBe(200);
+    const accessTokenB = loginB.json().accessToken as string;
     const t3 = extractCookieValue(loginB.headers['set-cookie'], 'refresh_token');
+
+    // Blacklist cutoff is still active in Redis, old token stays 401, fresh re-login token succeeds 200
+    expect(await redis.get(`jwt:bl:${userRow.id}`)).toBe(blVal);
+    const meWithOldTokenRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${accessTokenA}` },
+    });
+    expect(meWithOldTokenRes.statusCode).toBe(401);
+
+    const meAfterReloginRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${accessTokenB}` },
+    });
+    expect(meAfterReloginRes.statusCode).toBe(200);
+    expect(meAfterReloginRes.json().email).toBe(email);
 
     const rotateB = await app.inject({
       method: 'POST',
@@ -602,7 +620,34 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     });
     expect(reuseAfter5sRes.statusCode).toBe(401);
     expect(reuseAfter5sRes.json().error.code).toBe('TOKEN_REUSE_DETECTED');
-    expect(await redis.get(`jwt:bl:${userRow.id}`)).not.toBeNull();
+    expect(await redis.get(`jwt:bl:${userRow.id}`)).toMatch(/^\d{13,}$/);
+
+    const meWithTokenBAfterSecondReuse = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${accessTokenB}` },
+    });
+    expect(meWithTokenBAfterSecondReuse.statusCode).toBe(401);
+
+    // Unconditional suspension markers ('1' set by AdminService.suspendTenant, or 'suspended') block even future-dated JWTs
+    await redis.setEx(`jwt:bl:${userRow.id}`, 900, '1');
+    const futureDatedToken = signAccessToken(
+      {
+        userId: userRow.id,
+        email: userRow.email,
+        role: userRow.role,
+        bucketPrefix: userRow.bucketPrefix,
+      },
+      env.JWT_ACCESS_SECRET,
+      Date.now() + 5_000,
+    );
+    const suspendedBlockRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${futureDatedToken}` },
+    });
+    expect(suspendedBlockRes.statusCode).toBe(401);
+    expect(suspendedBlockRes.json().error.code).toBe('UNAUTHORIZED');
   });
 
   it('supports logout CSRF protection, forgot/reset password via Mailpit, expired JWT detection, and ResendMailProvider', async () => {
@@ -644,6 +689,7 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
       payload: { email, password: 'InitialPassword123!' },
     });
     expect(otherDeviceLoginRes.statusCode).toBe(200);
+    const preResetAccessToken = otherDeviceLoginRes.json().accessToken as string;
     const otherDeviceCookie = extractCookieValue(
       otherDeviceLoginRes.headers['set-cookie'],
       'refresh_token',
@@ -744,7 +790,16 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     });
     expect(resetRes.statusCode).toBe(200);
 
-    // Old password fails, new password succeeds
+    // Pre-reset 15m JWT must be immediately revoked upon password reset
+    const preResetMeRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${preResetAccessToken}` },
+    });
+    expect(preResetMeRes.statusCode).toBe(401);
+    expect(preResetMeRes.json().error.code).toBe('UNAUTHORIZED');
+
+    // Old password fails, new password succeeds and its fresh JWT immediately works on /api/auth/me
     const oldLoginRes = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
@@ -759,6 +814,14 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
       payload: { email, password: 'UpdatedPassword456!' },
     });
     expect(newLoginRes.statusCode).toBe(200);
+
+    const postResetMeRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${newLoginRes.json().accessToken as string}` },
+    });
+    expect(postResetMeRes.statusCode).toBe(200);
+    expect(postResetMeRes.json().email).toBe(email);
 
     // Craft expired HS256 JWT and verify JwtAuthGuard rejects with 401 TOKEN_EXPIRED
     const headerB64 = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString(

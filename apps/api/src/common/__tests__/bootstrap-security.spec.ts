@@ -276,7 +276,7 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
     await fullApp.close();
   });
 
-  it('rejects dev default secrets in production env validation', () => {
+  it('rejects dev default and .env.prod.example placeholder secrets in production env validation', () => {
     let caught: unknown;
     try {
       loadEnv({ NODE_ENV: 'production' });
@@ -287,14 +287,52 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
     const issuePaths = (caught as ZodError).issues.map((i) => i.path.join('.'));
     expect(issuePaths).toEqual(
       expect.arrayContaining([
+        'DATABASE_URL',
         'JWT_ACCESS_SECRET',
         'SUPER_ADMIN_PASSWORD',
         'RUSTFS_SECRET_KEY',
       ]),
     );
 
+    let prodPlaceholderCaught: unknown;
+    try {
+      loadEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL:
+          'postgresql://rustfs_cloud:replace-with-strong-postgres-password@postgres:5432/rustfs_cloud',
+        JWT_ACCESS_SECRET: 'replace-with-at-least-32-character-production-jwt-secret',
+        SUPER_ADMIN_PASSWORD: 'ReplaceWithStrongAdminPass2026!',
+        RUSTFS_SECRET_KEY: 'replace-with-strong-rustfs-admin-secret-key',
+      });
+    } catch (err) {
+      prodPlaceholderCaught = err;
+    }
+    expect(prodPlaceholderCaught).toBeInstanceOf(ZodError);
+    const prodPlaceholderPaths = (prodPlaceholderCaught as ZodError).issues.map((i) =>
+      i.path.join('.'),
+    );
+    expect(prodPlaceholderPaths).toEqual(
+      expect.arrayContaining([
+        'DATABASE_URL',
+        'JWT_ACCESS_SECRET',
+        'SUPER_ADMIN_PASSWORD',
+        'RUSTFS_SECRET_KEY',
+      ]),
+    );
+
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://rustfs_cloud:StrongProdDbPass!99@postgres:5432/rustfs_cloud',
+        JWT_ACCESS_SECRET: 'replace-with-at-least-32-char-random-secret-key',
+        SUPER_ADMIN_PASSWORD: 'StrongProdPassword!99',
+        RUSTFS_SECRET_KEY: 'prod-rustfs-secret-key',
+      }),
+    ).toThrow(ZodError);
+
     const validProd = loadEnv({
       NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://rustfs_cloud:StrongProdDbPass!99@postgres:5432/rustfs_cloud',
       JWT_ACCESS_SECRET: 'prod-jwt-secret-key-with-at-least-32-characters',
       SUPER_ADMIN_PASSWORD: 'StrongProdPassword!99',
       RUSTFS_SECRET_KEY: 'prod-rustfs-secret-key',

@@ -268,7 +268,7 @@ export function DeleteBucketModal({
           className="md-btn-primary min-h-11 px-4 py-2 text-xs inline-flex items-center justify-center gap-1.5"
           style={{
             backgroundColor: 'var(--md-error)',
-            color: '#ffffff',
+            color: 'var(--md-on-error)',
           }}
         >
           {deleteMutation.isPending && (

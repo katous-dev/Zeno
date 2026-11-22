@@ -110,8 +110,10 @@ describe('AccessKeysModule, Secret-Safe Idempotency Lock, Compensating Rollback 
 	async function createTestUser(
 		planId: string,
 		overrides?: {
+			role?: 'user' | 'super_admin';
 			status?: 'pending' | 'active' | 'suspended';
 			provisionLiveIam?: boolean;
+			iamProvisionedAt?: Date | null;
 		},
 	) {
 		const suffix = randomBytes(4).toString('hex');
@@ -130,18 +132,23 @@ describe('AccessKeysModule, Secret-Safe Idempotency Lock, Compensating Rollback 
 			createdIamUsers.push(rustfsIamUser);
 		}
 
+		const iamProvisionedAt =
+			overrides && 'iamProvisionedAt' in overrides
+				? (overrides.iamProvisionedAt ?? null)
+				: new Date();
+
 		const [user] = await db
 			.insert(users)
 			.values({
 				email: `ak-user-${suffix}@test.local`,
 				passwordHash: 'argon2id-test-hash',
 				fullName: `AccessKey Tenant ${suffix}`,
-				role: 'user',
+				role: overrides?.role ?? 'user',
 				status: overrides?.status ?? 'active',
 				planId,
 				rustfsIamUser,
 				bucketPrefix,
-				iamProvisionedAt: new Date(),
+				iamProvisionedAt,
 			})
 			.returning();
 
@@ -943,4 +950,96 @@ describe('AccessKeysModule, Secret-Safe Idempotency Lock, Compensating Rollback 
 		});
 		expect(exp1AfterSecond?.status).toBe('expired');
 	});
+
+	it('lazy-provisions parent IAM user and tenant policy on RustFS when creating an access key for an active user with iamProvisionedAt === null, and skips upsertIamUser once provisioned', async () => {
+		const plan = await createTestPlan({ maxAccessKeys: 5 });
+		const seededAdmin = await createTestUser(plan.id, {
+			role: 'super_admin',
+			status: 'active',
+			provisionLiveIam: false,
+			iamProvisionedAt: null,
+		});
+		createdIamUsers.push(seededAdmin.rustfsIamUser);
+		const adminToken = makeBearerToken(seededAdmin);
+
+		const adminBucket = await bucketsService.createBucket(seededAdmin.id, {
+			displayName: 'admin-lazy-iam',
+			quotaBytes: 1 * GiB,
+		});
+		createdLiveBuckets.push(adminBucket.rustfsBucketName);
+
+		const upsertSpy = vi.spyOn(rustfsAdmin, 'upsertIamUser');
+		const attachSpy = vi.spyOn(rustfsAdmin, 'attachUserPolicy');
+
+		const firstRes = await app.inject({
+			method: 'POST',
+			url: '/api/access-keys',
+			headers: { authorization: `Bearer ${adminToken}` },
+			payload: {
+				name: 'Seeded Admin Key 1',
+				scope: 'read_write',
+				bucketId: adminBucket.id,
+			},
+		});
+		expect(firstRes.statusCode, firstRes.body).toBe(201);
+		const firstCreated = firstRes.json() as CreateAccessKeyResponseDto;
+		createdServiceAccounts.push(firstCreated.key.accessKeyId);
+
+		expect(upsertSpy).toHaveBeenCalledTimes(1);
+		expect(upsertSpy).toHaveBeenCalledWith(
+			seededAdmin.rustfsIamUser,
+			expect.any(String),
+		);
+		expect(attachSpy).toHaveBeenCalledTimes(1);
+		expect(attachSpy).toHaveBeenCalledWith(
+			seededAdmin.rustfsIamUser,
+			`tenant-${seededAdmin.rustfsIamUser}`,
+			buildTenantIamPolicy(seededAdmin.bucketPrefix),
+		);
+
+		const updatedAdmin = await db.query.users.findFirst({
+			where: eq(users.id, seededAdmin.id),
+		});
+		expect(updatedAdmin?.iamProvisionedAt).toBeInstanceOf(Date);
+
+		const adminS3 = new S3Client({
+			endpoint: env.RUSTFS_INTERNAL_ENDPOINT,
+			region: env.RUSTFS_REGION,
+			forcePathStyle: true,
+			credentials: {
+				accessKeyId: firstCreated.key.accessKeyId,
+				secretAccessKey: firstCreated.secretAccessKey,
+			},
+		});
+		try {
+			await adminS3.send(
+				new PutObjectCommand({
+					Bucket: adminBucket.rustfsBucketName,
+					Key: 'seed/check.txt',
+					Body: Buffer.from('lazy-iam-ok'),
+					ContentType: 'text/plain',
+				}),
+			);
+		} finally {
+			adminS3.destroy();
+		}
+
+		// Second key creation for now-provisioned user skips upsertIamUser / attachUserPolicy
+		const secondRes = await app.inject({
+			method: 'POST',
+			url: '/api/access-keys',
+			headers: { authorization: `Bearer ${adminToken}` },
+			payload: {
+				name: 'Seeded Admin Key 2',
+				scope: 'read_only',
+				bucketId: adminBucket.id,
+			},
+		});
+		expect(secondRes.statusCode, secondRes.body).toBe(201);
+		const secondCreated = secondRes.json() as CreateAccessKeyResponseDto;
+		createdServiceAccounts.push(secondCreated.key.accessKeyId);
+
+		expect(upsertSpy).toHaveBeenCalledTimes(1);
+		expect(attachSpy).toHaveBeenCalledTimes(1);
+	}, 30_000);
 });

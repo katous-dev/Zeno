@@ -265,7 +265,8 @@ describe('Task 11: Overview Dashboard & Buckets Management UI', () => {
     }) as typeof fetch;
 
     const onClose = vi.fn();
-    const { QueryOnlyWrapper } = createQueryWrapper();
+    const { QueryOnlyWrapper, queryClient } = createQueryWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
     render(
       <QueryOnlyWrapper>
@@ -278,6 +279,7 @@ describe('Task 11: Overview Dashboard & Buckets Management UI', () => {
       name: /Làm rỗng Bucket/i,
     }) as HTMLButtonElement;
 
+    expect(confirmButton.style.color).toBe('var(--md-on-error)');
     expect(confirmButton.disabled).toBe(true);
 
     // Partial / displayName only -> still disabled
@@ -299,6 +301,9 @@ describe('Task 11: Overview Dashboard & Buckets Management UI', () => {
     await waitFor(() => {
       expect(emptyCalledWith).toEqual({ confirmName: 'u1a2b3c4-static-assets' });
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ['/api/buckets', SAMPLE_BUCKET_A.id, 'objects'],
     });
 
     const onEscapeClose = vi.fn();
@@ -517,7 +522,10 @@ describe('Task 11: Overview Dashboard & Buckets Management UI', () => {
     });
     fireEvent.click(deleteBtn);
 
-    const confirmDeleteBtn = screen.getByRole('button', { name: 'Xác nhận xóa Bucket' });
+    const confirmDeleteBtn = screen.getByRole('button', {
+      name: 'Xác nhận xóa Bucket',
+    }) as HTMLButtonElement;
+    expect(confirmDeleteBtn.style.color).toBe('var(--md-on-error)');
     await act(async () => {
       fireEvent.click(confirmDeleteBtn);
     });

@@ -40,10 +40,13 @@ export function EmptyBucketModal({
         body: JSON.stringify(validated),
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['/api/buckets'] }),
         queryClient.invalidateQueries({ queryKey: ['/api/buckets/overview'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['/api/buckets', bucket?.id ?? variables.bucketId, 'objects'],
+        }),
       ]);
       if (bucket) {
         onEmptied?.(bucket);
@@ -145,7 +148,7 @@ export function EmptyBucketModal({
             className="md-btn-primary min-h-11 px-4 py-2 text-xs inline-flex items-center justify-center gap-1.5"
             style={{
               backgroundColor: 'var(--md-error)',
-              color: '#ffffff',
+              color: 'var(--md-on-error)',
             }}
           >
             {emptyMutation.isPending && (

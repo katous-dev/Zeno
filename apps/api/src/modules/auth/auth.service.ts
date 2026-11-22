@@ -401,7 +401,8 @@ export class AuthService {
       role: user.role,
       bucketPrefix: user.bucketPrefix,
     };
-    const accessToken = signAccessToken(authUser, this.env.JWT_ACCESS_SECRET);
+    const issuedAtMs = await this.nextPostCutoffMs(user.id);
+    const accessToken = signAccessToken(authUser, this.env.JWT_ACCESS_SECRET, issuedAtMs);
 
     return {
       accessToken,
@@ -444,14 +445,16 @@ export class AuthService {
     }
 
     const user = await this.requireActiveSessionUser(session.userId);
+    const issuedAtMs = await this.nextPostCutoffMs(user.id);
+    const rotatedAt = new Date(issuedAtMs);
     const newRawRefreshToken = randomBytes(32).toString('hex');
     const newRefreshTokenHash = sha256Hex(newRawRefreshToken);
-    const newExpiresAt = new Date(now.getTime() + REFRESH_SESSION_TTL_SECONDS * 1000);
+    const newExpiresAt = new Date(issuedAtMs + REFRESH_SESSION_TTL_SECONDS * 1000);
 
     const rotated = await this.db.transaction(async (tx) => {
       const [revokedRow] = await tx
         .update(authSessions)
-        .set({ revokedAt: now })
+        .set({ revokedAt: rotatedAt })
         .where(and(eq(authSessions.id, session.id), isNull(authSessions.revokedAt)))
         .returning();
 
@@ -488,6 +491,7 @@ export class AuthService {
         bucketPrefix: user.bucketPrefix,
       },
       this.env.JWT_ACCESS_SECRET,
+      issuedAtMs,
     );
 
     return {
@@ -509,9 +513,19 @@ export class AuthService {
     const notExpired = session.expiresAt.getTime() > nowMs;
 
     if (withinGraceWindow && sameIp && sameUa && notExpired) {
-      const blacklisted = await this.redis.get(`jwt:bl:${session.userId}`);
-      if (blacklisted !== null) {
-        throw new AppError('UNAUTHORIZED', 401, 'Session has been revoked');
+      const blValue = await this.redis.get(`jwt:bl:${session.userId}`);
+      let graceIssueMs = nowMs;
+      if (blValue !== null) {
+        if (blValue === '1' || blValue === 'suspended' || !/^\d{13,}$/.test(blValue)) {
+          throw new AppError('UNAUTHORIZED', 401, 'Session has been revoked');
+        }
+        const cutoffMs = Number(blValue);
+        if (revokedMs <= cutoffMs) {
+          throw new AppError('UNAUTHORIZED', 401, 'Session has been revoked');
+        }
+        if (cutoffMs >= 1_000_000_000_000) {
+          graceIssueMs = Math.max(nowMs, cutoffMs + 1);
+        }
       }
 
       const user = await this.requireActiveSessionUser(session.userId);
@@ -523,6 +537,7 @@ export class AuthService {
           bucketPrefix: user.bucketPrefix,
         },
         this.env.JWT_ACCESS_SECRET,
+        graceIssueMs,
       );
 
       return {
@@ -536,7 +551,7 @@ export class AuthService {
       .set({ revokedAt: new Date(nowMs) })
       .where(and(eq(authSessions.userId, session.userId), isNull(authSessions.revokedAt)));
 
-    await this.redis.setEx(`jwt:bl:${session.userId}`, JWT_BLACKLIST_TTL_SECONDS, '1');
+    await this.setJwtRevocationCutoff(session.userId, nowMs);
 
     await this.auditLogsService.record({
       actorUserId: session.userId,
@@ -684,9 +699,34 @@ export class AuthService {
         .where(and(eq(authSessions.userId, user.id), isNull(authSessions.revokedAt)));
     });
 
+    await this.setJwtRevocationCutoff(user.id);
+
     return {
       message: 'Password has been reset successfully',
     };
+  }
+
+  private async nextPostCutoffMs(userId: string): Promise<number> {
+    const blValue = await this.redis.get(`jwt:bl:${userId}`);
+    const nowMs = Date.now();
+    if (blValue !== null && /^\d{13,}$/.test(blValue)) {
+      const cutoffMs = Number(blValue);
+      if (cutoffMs >= 1_000_000_000_000) {
+        return Math.max(nowMs, cutoffMs + 1);
+      }
+    }
+    return nowMs;
+  }
+
+  private async setJwtRevocationCutoff(userId: string, nowMs = Date.now()): Promise<void> {
+    const blKey = `jwt:bl:${userId}`;
+    const existing = await this.redis.get(blKey);
+    if (existing === '1' || existing === 'suspended') {
+      return;
+    }
+    const prevCutoffMs = existing !== null && /^\d{13,}$/.test(existing) ? Number(existing) : 0;
+    const cutoffMs = prevCutoffMs > 0 ? Math.max(nowMs, prevCutoffMs + 1) : nowMs;
+    await this.redis.setEx(blKey, JWT_BLACKLIST_TTL_SECONDS, String(cutoffMs));
   }
 
   async getMe(authUser: AuthUser) {

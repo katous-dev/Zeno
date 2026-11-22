@@ -20,7 +20,10 @@ import {
 	users,
 } from '../../infrastructure/database/schema';
 import { RedisService } from '../../infrastructure/redis/redis.service';
-import { buildServiceAccountSessionPolicy } from '../../infrastructure/rustfs/policy-builder';
+import {
+	buildServiceAccountSessionPolicy,
+	buildTenantIamPolicy,
+} from '../../infrastructure/rustfs/policy-builder';
 import { RustfsAdminService } from '../../infrastructure/rustfs/rustfs-admin.client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { BucketsService, type RequestMeta } from '../buckets/buckets.service';
@@ -124,6 +127,29 @@ export class AccessKeysService {
 		return user;
 	}
 
+	private async ensureUserIamProvisioned(user: UserRow): Promise<void> {
+		if (user.iamProvisionedAt) {
+			return;
+		}
+		await this.rustfsAdmin.upsertIamUser(
+			user.rustfsIamUser,
+			randomBytes(24).toString('hex'),
+		);
+		await this.rustfsAdmin.attachUserPolicy(
+			user.rustfsIamUser,
+			`tenant-${user.rustfsIamUser}`,
+			buildTenantIamPolicy(user.bucketPrefix),
+		);
+		const provisionedAt = new Date();
+		await this.db
+			.update(users)
+			.set({
+				iamProvisionedAt: provisionedAt,
+				updatedAt: provisionedAt,
+			})
+			.where(and(eq(users.id, user.id), isNull(users.iamProvisionedAt)));
+	}
+
 	async listAccessKeys(userId: string): Promise<PaginatedResponse<AccessKeyDto>> {
 		await this.requireActiveUser(userId);
 
@@ -199,6 +225,9 @@ export class AccessKeysService {
 				);
 				this.assertActiveUserStatus(bucketOwner);
 			}
+
+			const activeUser = await this.requireActiveUser(userId);
+			await this.ensureUserIamProvisioned(activeUser);
 
 			const secretAccessKey = this.generateSecretAccessKey();
 			let createdRustfsAccessKeyId: string | null = null;
@@ -276,6 +305,27 @@ export class AccessKeysService {
 							);
 						}
 						targetRustfsBucketName = activeBucket.rustfsBucketName;
+					}
+
+					if (!lockedUser.iamProvisionedAt) {
+						await this.rustfsAdmin.upsertIamUser(
+							lockedUser.rustfsIamUser,
+							randomBytes(24).toString('hex'),
+						);
+						await this.rustfsAdmin.attachUserPolicy(
+							lockedUser.rustfsIamUser,
+							`tenant-${lockedUser.rustfsIamUser}`,
+							buildTenantIamPolicy(lockedUser.bucketPrefix),
+						);
+						await tx
+							.update(users)
+							.set({
+								iamProvisionedAt: now,
+								updatedAt: now,
+							})
+							.where(
+								and(eq(users.id, lockedUser.id), isNull(users.iamProvisionedAt)),
+							);
 					}
 
 					const accessKeyId = this.generateAccessKeyId();

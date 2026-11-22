@@ -26,6 +26,7 @@ export interface AccessTokenPayload {
   role: UserRole;
   bucketPrefix: string;
   iat: number;
+  iatMs: number;
   exp: number;
 }
 
@@ -42,6 +43,7 @@ export function signAccessToken(user: AuthUser, secret: string, nowMs = Date.now
       role: user.role,
       bucketPrefix: user.bucketPrefix,
       iat,
+      iatMs: nowMs,
       exp,
     } satisfies AccessTokenPayload),
   ).toString('base64url');
@@ -100,6 +102,8 @@ export function verifyAccessToken(token: string, secret: string): AccessTokenPay
     typeof payload.email !== 'string' ||
     (payload.role !== 'user' && payload.role !== 'super_admin') ||
     typeof payload.bucketPrefix !== 'string' ||
+    typeof payload.iat !== 'number' ||
+    (payload.iatMs !== undefined && typeof payload.iatMs !== 'number') ||
     typeof payload.exp !== 'number'
   ) {
     throw new AppError('UNAUTHORIZED', 401, 'Invalid access token claims');
@@ -143,9 +147,21 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     const payload = verifyAccessToken(token, this.env.JWT_ACCESS_SECRET);
-    const blacklisted = await this.redis.get(`jwt:bl:${payload.sub}`);
-    if (blacklisted !== null) {
-      throw new AppError('UNAUTHORIZED', 401, 'Session has been revoked');
+    const blValue = await this.redis.get(`jwt:bl:${payload.sub}`);
+    if (blValue !== null) {
+      if (blValue === '1' || blValue === 'suspended') {
+        throw new AppError('UNAUTHORIZED', 401, 'Session has been revoked');
+      }
+      if (/^\d{13,}$/.test(blValue)) {
+        const cutoffMs = Number(blValue);
+        const tokenIssuedMs =
+          typeof payload.iatMs === 'number' ? payload.iatMs : payload.iat * 1000;
+        if (!Number.isFinite(tokenIssuedMs) || tokenIssuedMs <= cutoffMs) {
+          throw new AppError('UNAUTHORIZED', 401, 'Session has been revoked');
+        }
+      } else {
+        throw new AppError('UNAUTHORIZED', 401, 'Session has been revoked');
+      }
     }
 
     req.user = {
