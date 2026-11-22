@@ -412,7 +412,8 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
     const syncedQuotas: Array<{ bucketName: string; quotaBytes: number }> = [];
     vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockImplementation(
       async (bucketName, quotaBytes) => {
-        // Verify PostgreSQL already persisted shrunk quotas and cleared isOverQuota BEFORE calling RustFS
+        // Verify PostgreSQL already persisted shrunk quotas BEFORE calling RustFS,
+        // while keeping isOverQuota = true until all setBucketHardQuota calls succeed
         const dbUserMidSync = await db.query.users.findFirst({ where: eq(users.id, user.id) });
         const dbBucketsMidSync = await db
           .select()
@@ -420,7 +421,7 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
           .where(and(eq(buckets.userId, user.id), isNull(buckets.deletedAt)));
         const dbSumMidSync = dbBucketsMidSync.reduce((sum, row) => sum + row.quotaBytes, 0);
 
-        expect(dbUserMidSync?.isOverQuota).toBe(false);
+        expect(dbUserMidSync?.isOverQuota).toBe(true);
         expect(dbSumMidSync).toBeLessThanOrEqual(50 * GiB);
 
         syncedQuotas.push({ bucketName, quotaBytes });
@@ -721,5 +722,109 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
     expect(b1Final?.quotaBytes).toBeGreaterThanOrEqual(3 * GiB);
     expect(b2Final?.quotaBytes).toBeGreaterThanOrEqual(1);
     expect((b1Final?.quotaBytes ?? 0) + (b2Final?.quotaBytes ?? 0)).toBeLessThanOrEqual(8 * GiB);
+  });
+
+  it('recovers idempotently on retry when setBucketHardQuota fails transiently during syncUserUsage', async () => {
+    const plan = await createTestPlan({ maxStorageBytes: 50 * GiB, maxBuckets: 5 });
+    const user = await createTestUser(plan.id, { isOverQuota: true });
+
+    const [b1] = await db
+      .insert(buckets)
+      .values({
+        userId: user.id,
+        displayName: 'retry-bkt-one',
+        rustfsBucketName: `${user.bucketPrefix}retry-bkt-one`,
+        quotaBytes: 60 * GiB,
+        usedBytesCached: 45 * GiB,
+        objectCountCached: 90,
+      })
+      .returning();
+    const [b2] = await db
+      .insert(buckets)
+      .values({
+        userId: user.id,
+        displayName: 'retry-bkt-two',
+        rustfsBucketName: `${user.bucketPrefix}retry-bkt-two`,
+        quotaBytes: 40 * GiB,
+        usedBytesCached: 25 * GiB,
+        objectCountCached: 60,
+      })
+      .returning();
+
+    if (!b1 || !b2) {
+      throw new Error('Failed to seed retry test buckets');
+    }
+
+    const getUsageSpy = vi
+      .spyOn(rustfsAdmin, 'getBucketUsage')
+      .mockImplementation(async (bucketName) => {
+        if (bucketName === b1.rustfsBucketName) {
+          return { usedBytes: 20 * GiB, objectCount: 40 };
+        }
+        return { usedBytes: 10 * GiB, objectCount: 20 };
+      });
+
+    // Attempt 1: b1 quota update succeeds on RustFS, b2 fails transiently with STORAGE_UNAVAILABLE
+    let failSecondBucketOnce = true;
+    const rustfsLiveQuotas = new Map<string, number>([
+      [b1.rustfsBucketName, 45 * GiB],
+      [b2.rustfsBucketName, 25 * GiB],
+    ]);
+
+    vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockImplementation(
+      async (bucketName, quotaBytes) => {
+        if (failSecondBucketOnce && bucketName === b2.rustfsBucketName) {
+          failSecondBucketOnce = false;
+          throw new StorageDomainError('STORAGE_UNAVAILABLE', 'Transient timeout setting quota');
+        }
+        rustfsLiveQuotas.set(bucketName, quotaBytes);
+      },
+    );
+
+    await expect(bucketsService.syncUserUsage(user.id)).rejects.toMatchObject({
+      code: 'STORAGE_UNAVAILABLE',
+    });
+
+    // DB shrunk quotas are saved, but users.isOverQuota MUST remain true so retry still syncs RustFS
+    const userAfterFailedAttempt = await db.query.users.findFirst({ where: eq(users.id, user.id) });
+    const b1AfterFailed = await db.query.buckets.findFirst({ where: eq(buckets.id, b1.id) });
+    const b2AfterFailed = await db.query.buckets.findFirst({ where: eq(buckets.id, b2.id) });
+
+    expect(userAfterFailedAttempt?.isOverQuota).toBe(true);
+    expect((b1AfterFailed?.quotaBytes ?? 0) + (b2AfterFailed?.quotaBytes ?? 0)).toBeLessThanOrEqual(
+      50 * GiB,
+    );
+    expect(rustfsLiveQuotas.get(b2.rustfsBucketName)).toBe(25 * GiB);
+
+    // Attempt 2: retry succeeds, syncs BOTH buckets on RustFS, and flips users.isOverQuota = false
+    await bucketsService.syncUserUsage(user.id);
+
+    const userAfterRetry = await db.query.users.findFirst({ where: eq(users.id, user.id) });
+    expect(userAfterRetry?.isOverQuota).toBe(false);
+    expect(rustfsLiveQuotas.get(b1.rustfsBucketName)).toBe(b1AfterFailed?.quotaBytes);
+    expect(rustfsLiveQuotas.get(b2.rustfsBucketName)).toBe(b2AfterFailed?.quotaBytes);
+
+    // Also verify reverse transition (false -> true) recovers idempotently after transient error
+    getUsageSpy.mockImplementation(async (bucketName) => {
+      if (bucketName === b1.rustfsBucketName) {
+        return { usedBytes: 35 * GiB, objectCount: 70 };
+      }
+      return { usedBytes: 25 * GiB, objectCount: 50 };
+    });
+
+    failSecondBucketOnce = true;
+    await expect(bucketsService.syncUserUsage(user.id)).rejects.toMatchObject({
+      code: 'STORAGE_UNAVAILABLE',
+    });
+    const userMidOverTransition = await db.query.users.findFirst({ where: eq(users.id, user.id) });
+    expect(userMidOverTransition?.isOverQuota).toBe(false);
+
+    await bucketsService.syncUserUsage(user.id);
+    const userFinalOverTransition = await db.query.users.findFirst({
+      where: eq(users.id, user.id),
+    });
+    expect(userFinalOverTransition?.isOverQuota).toBe(true);
+    expect(rustfsLiveQuotas.get(b1.rustfsBucketName)).toBe(35 * GiB);
+    expect(rustfsLiveQuotas.get(b2.rustfsBucketName)).toBe(25 * GiB);
   });
 });

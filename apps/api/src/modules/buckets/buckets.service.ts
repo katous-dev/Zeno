@@ -761,7 +761,7 @@ export class BucketsService {
       usageMap.set(bucket.id, usage);
     }
 
-    const quotasToSync = await this.db.transaction(async (tx) => {
+    const { nextIsOverQuota, syncTargets } = await this.db.transaction(async (tx) => {
       const [lockedUser] = await tx
         .select()
         .from(users)
@@ -769,12 +769,18 @@ export class BucketsService {
         .for('update');
 
       if (!lockedUser) {
-        return [] as Array<{ rustfsBucketName: string; quotaBytes: number }>;
+        return {
+          nextIsOverQuota: null as boolean | null,
+          syncTargets: [] as Array<{ rustfsBucketName: string; quotaBytes: number }>,
+        };
       }
 
       const [plan] = await tx.select().from(plans).where(eq(plans.id, lockedUser.planId));
       if (!plan) {
-        return [] as Array<{ rustfsBucketName: string; quotaBytes: number }>;
+        return {
+          nextIsOverQuota: null as boolean | null,
+          syncTargets: [] as Array<{ rustfsBucketName: string; quotaBytes: number }>,
+        };
       }
 
       const effectiveLimit = lockedUser.customStorageBytes ?? plan.maxStorageBytes;
@@ -814,7 +820,7 @@ export class BucketsService {
       }
 
       if (lockedUser.isOverQuota && totalUsed <= effectiveLimit) {
-        const syncTargets: Array<{ rustfsBucketName: string; quotaBytes: number }> = [];
+        const targets: Array<{ rustfsBucketName: string; quotaBytes: number }> = [];
 
         if (totalQuota > effectiveLimit) {
           const shrunkMap = shrinkQuotasToFit(bucketsWithFreshUsage, effectiveLimit);
@@ -827,51 +833,102 @@ export class BucketsService {
                 updatedAt: now,
               })
               .where(eq(buckets.id, item.id));
-            syncTargets.push({
+            targets.push({
               rustfsBucketName: item.rustfsBucketName,
               quotaBytes: newQuotaBytes,
             });
           }
         } else {
           for (const item of bucketsWithFreshUsage) {
-            syncTargets.push({
+            targets.push({
               rustfsBucketName: item.rustfsBucketName,
               quotaBytes: item.quotaBytes,
             });
           }
         }
 
-        await tx
-          .update(users)
-          .set({
-            isOverQuota: false,
-            updatedAt: now,
-          })
-          .where(eq(users.id, userId));
-
-        return syncTargets;
+        return {
+          nextIsOverQuota: false as boolean | null,
+          syncTargets: targets,
+        };
       }
 
       if (!lockedUser.isOverQuota && totalUsed > effectiveLimit) {
-        await tx
-          .update(users)
-          .set({
-            isOverQuota: true,
-            updatedAt: now,
-          })
-          .where(eq(users.id, userId));
-
-        return bucketsWithFreshUsage.map((item) => ({
-          rustfsBucketName: item.rustfsBucketName,
-          quotaBytes: Math.max(item.usedBytes, 1),
-        }));
+        return {
+          nextIsOverQuota: true as boolean | null,
+          syncTargets: bucketsWithFreshUsage.map((item) => ({
+            rustfsBucketName: item.rustfsBucketName,
+            quotaBytes: Math.max(item.usedBytes, 1),
+          })),
+        };
       }
 
-      return [] as Array<{ rustfsBucketName: string; quotaBytes: number }>;
+      return {
+        nextIsOverQuota: null as boolean | null,
+        syncTargets: [] as Array<{ rustfsBucketName: string; quotaBytes: number }>,
+      };
     });
 
-    for (const target of quotasToSync) {
+    for (const target of syncTargets) {
       await this.rustfsAdmin.setBucketHardQuota(target.rustfsBucketName, target.quotaBytes);
+    }
+
+    if (nextIsOverQuota !== null) {
+      await this.db.transaction(async (tx) => {
+        const [lockedUser] = await tx
+          .select()
+          .from(users)
+          .where(eq(users.id, userId))
+          .for('update');
+
+        if (!lockedUser) {
+          return;
+        }
+
+        const [plan] = await tx.select().from(plans).where(eq(plans.id, lockedUser.planId));
+        if (!plan) {
+          return;
+        }
+
+        const effectiveLimit = lockedUser.customStorageBytes ?? plan.maxStorageBytes;
+        const activeBuckets = await tx
+          .select()
+          .from(buckets)
+          .where(and(eq(buckets.userId, userId), isNull(buckets.deletedAt)));
+
+        const currentTotalUsed = activeBuckets.reduce((sum, b) => sum + b.usedBytesCached, 0);
+        const currentTotalQuota = activeBuckets.reduce((sum, b) => sum + b.quotaBytes, 0);
+
+        if (
+          nextIsOverQuota === false &&
+          lockedUser.isOverQuota &&
+          currentTotalUsed <= effectiveLimit &&
+          currentTotalQuota <= effectiveLimit
+        ) {
+          await tx
+            .update(users)
+            .set({
+              isOverQuota: false,
+              updatedAt: new Date(),
+            })
+            .where(eq(users.id, userId));
+          return;
+        }
+
+        if (
+          nextIsOverQuota === true &&
+          !lockedUser.isOverQuota &&
+          currentTotalUsed > effectiveLimit
+        ) {
+          await tx
+            .update(users)
+            .set({
+              isOverQuota: true,
+              updatedAt: new Date(),
+            })
+            .where(eq(users.id, userId));
+        }
+      });
     }
 
     await this.invalidateOverviewCache(userId);
