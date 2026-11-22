@@ -199,6 +199,33 @@ export class RustfsS3Service implements OnModuleDestroy {
     }
   }
 
+  private async sendDeleteObjectsBatch(
+    bucketName: string,
+    keys: string[],
+    fallbackMessage: string,
+  ): Promise<void> {
+    const delRes = await this.internalClient.send(
+      new DeleteObjectsCommand({
+        Bucket: bucketName,
+        Delete: {
+          Objects: keys.map((Key) => ({ Key })),
+          Quiet: true,
+        },
+      }),
+    );
+
+    if (delRes.Errors && delRes.Errors.length > 0) {
+      const firstErr = delRes.Errors[0];
+      throw mapStorageError(
+        {
+          Code: firstErr?.Code,
+          message: firstErr?.Message ?? fallbackMessage,
+        },
+        fallbackMessage,
+      );
+    }
+  }
+
   async emptyBucketAll(bucketName: string): Promise<void> {
     try {
       let continuationToken: string | undefined;
@@ -216,14 +243,10 @@ export class RustfsS3Service implements OnModuleDestroy {
           .filter((key): key is string => typeof key === 'string' && key.length > 0);
 
         if (keys.length > 0) {
-          await this.internalClient.send(
-            new DeleteObjectsCommand({
-              Bucket: bucketName,
-              Delete: {
-                Objects: keys.map((Key) => ({ Key })),
-                Quiet: true,
-              },
-            }),
+          await this.sendDeleteObjectsBatch(
+            bucketName,
+            keys,
+            `Failed to empty bucket "${bucketName}"`,
           );
         }
 
@@ -393,14 +416,10 @@ export class RustfsS3Service implements OnModuleDestroy {
       if (validatedKeys) {
         for (let i = 0; i < validatedKeys.length; i += S3_DELETE_BATCH_LIMIT) {
           const chunk = validatedKeys.slice(i, i + S3_DELETE_BATCH_LIMIT);
-          await this.internalClient.send(
-            new DeleteObjectsCommand({
-              Bucket: bucketName,
-              Delete: {
-                Objects: chunk.map((Key) => ({ Key })),
-                Quiet: true,
-              },
-            }),
+          await this.sendDeleteObjectsBatch(
+            bucketName,
+            chunk,
+            `Failed to delete objects from bucket "${bucketName}"`,
           );
           deletedCount += chunk.length;
         }
@@ -424,14 +443,10 @@ export class RustfsS3Service implements OnModuleDestroy {
             .filter((k): k is string => typeof k === 'string' && k.length > 0);
 
           if (batchKeys.length > 0) {
-            await this.internalClient.send(
-              new DeleteObjectsCommand({
-                Bucket: bucketName,
-                Delete: {
-                  Objects: batchKeys.map((Key) => ({ Key })),
-                  Quiet: true,
-                },
-              }),
+            await this.sendDeleteObjectsBatch(
+              bucketName,
+              batchKeys,
+              `Failed to delete objects from bucket "${bucketName}"`,
             );
             deletedCount += batchKeys.length;
           }

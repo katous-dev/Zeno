@@ -54,9 +54,8 @@ export class RustfsAdminService {
     pathAndQuery: string,
     jsonBody?: unknown,
   ): Promise<{ status: number; text: string }> {
-    let response: Response;
     try {
-      response = await this.awsClient.fetch(`${this.baseUrl}${pathAndQuery}`, {
+      const response = await this.awsClient.fetch(`${this.baseUrl}${pathAndQuery}`, {
         method,
         signal: AbortSignal.timeout(10_000),
         ...(jsonBody !== undefined
@@ -66,12 +65,11 @@ export class RustfsAdminService {
             }
           : {}),
       });
+      const text = await response.text();
+      return { status: response.status, text };
     } catch (networkErr) {
       throw mapStorageError(networkErr, 'RustFS Admin API is unreachable');
     }
-
-    const text = await response.text();
-    return { status: response.status, text };
   }
 
   private throwAdminHttpError(
