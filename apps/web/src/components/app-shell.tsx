@@ -107,7 +107,7 @@ export function AppShell({
   }
 
   return (
-    <div className="flex min-h-dvh w-full overflow-x-hidden">
+    <div className="flex h-dvh w-full overflow-hidden">
       {mobileNavOpen && (
         <button
           type="button"
@@ -121,7 +121,7 @@ export function AppShell({
 
       <aside
         aria-label="Primary navigation"
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col justify-between p-3 transition-transform duration-200 ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-64 h-dvh shrink-0 flex flex-col justify-between p-3 overflow-hidden transition-transform duration-200 ${
           mobileNavOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
         style={{
@@ -129,8 +129,8 @@ export function AppShell({
           borderRight: '1px solid var(--md-outline-variant)',
         }}
       >
-        <div>
-          <div className="flex items-center justify-between px-3 py-2.5 mb-3">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between px-3 py-2.5 mb-3 shrink-0">
             <Link
               href="/overview"
               onClick={() => setMobileNavOpen(false)}
@@ -168,73 +168,75 @@ export function AppShell({
             </button>
           </div>
 
-          <div
-            className="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider"
-            style={{ color: 'var(--md-on-surface-variant)' }}
-          >
-            User Portal
-          </div>
-          <nav aria-label="User portal" className="space-y-1 mb-5">
-            {userNavItems.map((item) => {
-              const Icon = item.icon;
-              const active = isActiveRoute(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileNavOpen(false)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`md-nav-item w-full min-h-11 flex items-center gap-3 px-3.5 py-2.5 text-sm ${
-                    active ? 'active' : ''
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
-                  {typeof item.badge === 'number' && (
-                    <span className="ml-auto text-xs px-2 py-0.5 rounded-full font-mono-tech tabular-nums chip-neutral">
-                      {item.badge}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
-          </nav>
-
-          {user?.role === 'super_admin' && (
-            <div>
-              <div
-                className="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider flex items-center justify-between"
-                style={{ color: 'var(--md-on-surface-variant)' }}
-              >
-                <span>Super Admin</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full chip-primary">Admin</span>
-              </div>
-              <nav aria-label="Super admin" className="space-y-1">
-                {adminNavItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = isActiveRoute(item.href);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setMobileNavOpen(false)}
-                      aria-current={active ? 'page' : undefined}
-                      className={`md-nav-item w-full min-h-11 flex items-center gap-3 px-3.5 py-2.5 text-sm ${
-                        active ? 'active' : ''
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </nav>
+          <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+            <div
+              className="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider"
+              style={{ color: 'var(--md-on-surface-variant)' }}
+            >
+              User Portal
             </div>
-          )}
+            <nav aria-label="User portal" className="space-y-1 mb-5">
+              {userNavItems.map((item) => {
+                const Icon = item.icon;
+                const active = isActiveRoute(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileNavOpen(false)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`md-nav-item w-full min-h-11 flex items-center gap-3 px-3.5 py-2.5 text-sm ${
+                      active ? 'active' : ''
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{item.label}</span>
+                    {typeof item.badge === 'number' && (
+                      <span className="ml-auto text-xs px-2 py-0.5 rounded-full font-mono-tech tabular-nums chip-neutral">
+                        {item.badge}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </nav>
+
+            {user?.role === 'super_admin' && (
+              <div>
+                <div
+                  className="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider flex items-center justify-between"
+                  style={{ color: 'var(--md-on-surface-variant)' }}
+                >
+                  <span>Super Admin</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full chip-primary">Admin</span>
+                </div>
+                <nav aria-label="Super admin" className="space-y-1">
+                  {adminNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = isActiveRoute(item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setMobileNavOpen(false)}
+                        aria-current={active ? 'page' : undefined}
+                        className={`md-nav-item w-full min-h-11 flex items-center gap-3 px-3.5 py-2.5 text-sm ${
+                          active ? 'active' : ''
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </nav>
+              </div>
+            )}
+          </div>
         </div>
 
         <div
-          className="space-y-2.5 pt-3"
+          className="space-y-2.5 pt-3 shrink-0"
           style={{ borderTop: '1px solid var(--md-outline-variant)' }}
         >
           {typeof quotaLimitBytes === 'number' && quotaLimitBytes > 0 ? (
@@ -261,10 +263,10 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-dvh overflow-hidden">
         <TopBar onOpenMobileNav={() => setMobileNavOpen(true)} />
-        <div className="flex-1 flex min-w-0 relative">
-          <main id="main-content" className="flex-1 p-4 lg:p-6 min-w-0 overflow-y-auto">
+        <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden relative">
+          <main id="main-content" className="flex-1 p-4 lg:p-6 min-w-0 min-h-0 overflow-y-auto">
             {children}
           </main>
           {sideSheet}

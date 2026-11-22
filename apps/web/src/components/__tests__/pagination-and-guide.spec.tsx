@@ -216,10 +216,16 @@ describe('TablePagination & Integration Guide Screen', () => {
       </Wrapper>,
     );
 
-    // Sidebar navigation item exists and marks active page
+    // Sidebar navigation item exists, marks active page, and AppShell locks sidebar/topbar to h-dvh viewport
     const navLink = await screen.findByRole('link', { name: /Hướng dẫn kết nối/i });
     expect(navLink.getAttribute('href')).toBe('/guide');
     expect(navLink.getAttribute('aria-current')).toBe('page');
+
+    const primarySidebar = screen.getByLabelText('Primary navigation');
+    expect(primarySidebar.className).toContain('h-dvh');
+    const mainContent = document.getElementById('main-content');
+    expect(mainContent?.className).toContain('overflow-y-auto');
+    expect(mainContent?.className).toContain('min-h-0');
 
     // Live endpoint & bucket name pre-filled in snippets
     await waitFor(() => {
