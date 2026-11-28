@@ -1292,5 +1292,133 @@ describe('AdminModule, 3-Layer Suspend, Quota Downgrade & Housekeeping Cron', ()
 		const dbUser = await db.query.users.findFirst({ where: eq(users.id, tenant.id) });
 		expect(dbUser?.status).toBe('active');
 		expect(await redis.get(`jwt:bl:${tenant.id}`)).toBeNull();
+
+		// (b) Retrying suspendTenant on an already-suspended user does NOT re-enable IAM or clear jwt:bl on Layer 3 failure
+		const suspendedUser = await createTestUser(plan.id, {
+			status: 'suspended',
+			iamProvisioned: true,
+		});
+		const [pubBkt] = await db
+			.insert(buckets)
+			.values({
+				userId: suspendedUser.id,
+				displayName: 'resuspend-pub',
+				rustfsBucketName: `${suspendedUser.bucketPrefix}resuspend-pub`,
+				quotaBytes: 5 * GiB,
+				isPublicRead: true,
+				publicAccessBlock: false,
+			})
+			.returning();
+		if (!pubBkt) {
+			throw new Error('Failed to seed public bucket');
+		}
+		const suspendedBlKey = `jwt:bl:${suspendedUser.id}`;
+		createdRedisKeys.push(suspendedBlKey);
+		const setIamSpy = vi.spyOn(rustfsAdmin, 'setIamUserStatus').mockResolvedValue(undefined);
+		vi.spyOn(rustfsS3, 'setPublicReadPolicy').mockRejectedValueOnce(
+			new StorageDomainError('STORAGE_UNAVAILABLE', 'Simulated Layer 3 failure'),
+		);
+
+		await expect(
+			adminService.suspendTenant(superAdmin.id, suspendedUser.id),
+		).rejects.toMatchObject({
+			code: 'STORAGE_UNAVAILABLE',
+		});
+
+		const dbSuspendedAfter = await db.query.users.findFirst({
+			where: eq(users.id, suspendedUser.id),
+		});
+		expect(dbSuspendedAfter?.status).toBe('suspended');
+		expect(await redis.get(suspendedBlKey)).toBe('1');
+		expect(setIamSpy).not.toHaveBeenCalledWith(suspendedUser.rustfsIamUser, true);
+
+		// (c) Serializes suspendTenant with concurrent updateBucketPublicAccess via withUserLock
+		vi.restoreAllMocks();
+		const raceUser = await createTestUser(plan.id, {
+			status: 'active',
+			iamProvisioned: false,
+		});
+		const [raceBucket] = await db
+			.insert(buckets)
+			.values({
+				userId: raceUser.id,
+				displayName: 'race-pub-bkt',
+				rustfsBucketName: `${raceUser.bucketPrefix}race-pub-bkt`,
+				quotaBytes: 5 * GiB,
+				isPublicRead: true,
+				publicAccessBlock: false,
+			})
+			.returning();
+		if (!raceBucket) {
+			throw new Error('Failed to seed raceBucket');
+		}
+		createdRedisKeys.push(`jwt:bl:${raceUser.id}`);
+		vi.spyOn(rustfsS3, 'setPublicReadPolicy').mockImplementation(async () => {
+			await new Promise((r) => setTimeout(r, 60));
+		});
+
+		const suspendPromise = adminService.suspendTenant(superAdmin.id, raceUser.id);
+		await new Promise((r) => setTimeout(r, 15));
+		const pubPromise = bucketsService.updateBucketPublicAccess(raceUser.id, raceBucket.id, {
+			isPublicRead: true,
+		});
+
+		const [suspendRes, pubRes] = await Promise.allSettled([suspendPromise, pubPromise]);
+		expect(suspendRes.status).toBe('fulfilled');
+		expect(pubRes.status).toBe('rejected');
+		const raceBucketAfter = await db.query.buckets.findFirst({
+			where: eq(buckets.id, raceBucket.id),
+		});
+		expect(raceBucketAfter?.isPublicRead).toBe(false);
+
+		// (d) Rolls back DB buckets.quotaBytes if over_quota_recovery_rebalance fails on RustFS
+		vi.restoreAllMocks();
+		const recoveryPlan = await createTestPlan({ maxStorageBytes: 50 * GiB });
+		const recoveryUser = await createTestUser(recoveryPlan.id, { isOverQuota: true });
+		const [recB1, recB2] = await db
+			.insert(buckets)
+			.values([
+				{
+					userId: recoveryUser.id,
+					displayName: 'rec-b1',
+					rustfsBucketName: `${recoveryUser.bucketPrefix}rec-b1`,
+					quotaBytes: 40 * GiB,
+					usedBytesCached: 15 * GiB,
+					objectCountCached: 10,
+				},
+				{
+					userId: recoveryUser.id,
+					displayName: 'rec-b2',
+					rustfsBucketName: `${recoveryUser.bucketPrefix}rec-b2`,
+					quotaBytes: 30 * GiB,
+					usedBytesCached: 10 * GiB,
+					objectCountCached: 10,
+				},
+			])
+			.returning();
+		if (!recB1 || !recB2) {
+			throw new Error('Failed to seed recovery buckets');
+		}
+
+		vi.spyOn(rustfsAdmin, 'getBucketUsage').mockImplementation(async (name) => {
+			if (name === recB1.rustfsBucketName) {
+				return { usedBytes: 15 * GiB, objectCount: 10 };
+			}
+			return { usedBytes: 10 * GiB, objectCount: 10 };
+		});
+		vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockRejectedValueOnce(
+			new StorageDomainError('STORAGE_UNAVAILABLE', 'Simulated recovery RustFS error'),
+		);
+
+		await expect(
+			adminService.updateTenantQuota(superAdmin.id, recoveryUser.id, {
+				customStorageBytes: 50 * GiB,
+			}),
+		).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+
+		const recB1After = await db.query.buckets.findFirst({ where: eq(buckets.id, recB1.id) });
+		const recB2After = await db.query.buckets.findFirst({ where: eq(buckets.id, recB2.id) });
+		expect(recB1After?.quotaBytes).toBe(40 * GiB);
+		expect(recB2After?.quotaBytes).toBe(30 * GiB);
 	});
 });

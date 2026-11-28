@@ -849,4 +849,32 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
       status: 403,
     });
   });
+
+  it('serializes concurrent createBucket with identical Idempotency-Key inside withUserLock and returns identical BucketDto', async () => {
+    const plan = await createTestPlan({ maxStorageBytes: 20 * GiB, maxBuckets: 5 });
+    const user = await createTestUser(plan.id);
+    const sharedIdemKey = `idem-race-${randomBytes(4).toString('hex')}`;
+    createdRedisKeys.push(`idem:bucket:${user.id}:${sharedIdemKey}`);
+
+    vi.spyOn(rustfsS3, 'createBucketWithDefaults').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockResolvedValue(undefined);
+
+    const [firstDto, secondDto] = await Promise.all([
+      bucketsService.createBucket(
+        user.id,
+        { displayName: 'idem-concurrent', quotaBytes: 2 * GiB },
+        { idempotencyKey: sharedIdemKey },
+      ),
+      bucketsService.createBucket(
+        user.id,
+        { displayName: 'idem-concurrent', quotaBytes: 2 * GiB },
+        { idempotencyKey: sharedIdemKey },
+      ),
+    ]);
+
+    expect(firstDto.id).toBe(secondDto.id);
+    expect(firstDto.rustfsBucketName).toBe(secondDto.rustfsBucketName);
+  });
 });

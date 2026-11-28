@@ -319,11 +319,11 @@ export class BucketsService {
       }
     }
 
-    const insertedRow = await this.redis.withUserLock(userId, async () => {
+    const lockResult = await this.redis.withUserLock(userId, async () => {
       if (idemKey) {
         const cachedInsideLock = await this.redis.get(this.idempotencyCacheKey(userId, idemKey));
         if (cachedInsideLock !== null) {
-          return null as unknown as BucketRow;
+          return { dto: JSON.parse(cachedInsideLock) as BucketDto, cached: true };
         }
       }
 
@@ -405,7 +405,7 @@ export class BucketsService {
         await this.rustfsAdmin.setBucketHardQuota(rustfsBucketName, input.quotaBytes);
 
         // Phase 3: Short DB FOR UPDATE commit
-        return await this.db.transaction(async (tx) => {
+        const created = await this.db.transaction(async (tx) => {
           const [lockedUser] = await tx
             .select()
             .from(users)
@@ -458,7 +458,7 @@ export class BucketsService {
           }
 
           const now = new Date();
-          const [created] = await tx
+          const [inserted] = await tx
             .insert(buckets)
             .values({
               userId,
@@ -473,12 +473,23 @@ export class BucketsService {
             })
             .returning();
 
-          if (!created) {
+          if (!inserted) {
             throw new AppError('INTERNAL_ERROR', 500, 'Failed to persist bucket record');
           }
 
-          return created;
+          return inserted;
         });
+
+        const dto = toBucketDto(created);
+        if (idemKey) {
+          await this.redis.setEx(
+            this.idempotencyCacheKey(userId, idemKey),
+            BUCKET_IDEMPOTENCY_TTL_SECONDS,
+            JSON.stringify(dto),
+          );
+        }
+
+        return { dto, cached: false };
       } catch (err) {
         if (createdOnRustfs) {
           try {
@@ -498,14 +509,11 @@ export class BucketsService {
       }
     });
 
-    if (!insertedRow && idemKey) {
-      const cachedAfterLock = await this.redis.get(this.idempotencyCacheKey(userId, idemKey));
-      if (cachedAfterLock !== null) {
-        return JSON.parse(cachedAfterLock) as BucketDto;
-      }
+    if (lockResult.cached) {
+      return lockResult.dto;
     }
 
-    const dto = toBucketDto(insertedRow);
+    const dto = lockResult.dto;
     await this.invalidateOverviewCache(userId);
 
     await this.auditLogsService.record({
@@ -513,23 +521,15 @@ export class BucketsService {
       targetUserId: userId,
       action: 'bucket.create',
       resourceType: 'bucket',
-      resourceId: insertedRow.id,
+      resourceId: dto.id,
       metadata: {
-        displayName: insertedRow.displayName,
-        rustfsBucketName: insertedRow.rustfsBucketName,
-        quotaBytes: insertedRow.quotaBytes,
+        displayName: dto.displayName,
+        rustfsBucketName: dto.rustfsBucketName,
+        quotaBytes: dto.quotaBytes,
       },
       ipAddress: opts?.ipAddress ?? undefined,
       userAgent: opts?.userAgent ?? undefined,
     });
-
-    if (idemKey) {
-      await this.redis.setEx(
-        this.idempotencyCacheKey(userId, idemKey),
-        BUCKET_IDEMPOTENCY_TTL_SECONDS,
-        JSON.stringify(dto),
-      );
-    }
 
     return dto;
   }
@@ -706,22 +706,25 @@ export class BucketsService {
     }
     const input = parsed.data;
 
-    const { bucket } = await this.verifyOwnership(userId, bucketId);
-    await this.rustfsS3.setPublicReadPolicy(bucket.rustfsBucketName, input.isPublicRead);
+    const updated = await this.redis.withUserLock(userId, async () => {
+      const { bucket } = await this.verifyOwnership(userId, bucketId);
+      await this.rustfsS3.setPublicReadPolicy(bucket.rustfsBucketName, input.isPublicRead);
 
-    const [updated] = await this.db
-      .update(buckets)
-      .set({
-        isPublicRead: input.isPublicRead,
-        publicAccessBlock: !input.isPublicRead,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(buckets.id, bucket.id), isNull(buckets.deletedAt)))
-      .returning();
+      const [row] = await this.db
+        .update(buckets)
+        .set({
+          isPublicRead: input.isPublicRead,
+          publicAccessBlock: !input.isPublicRead,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(buckets.id, bucket.id), isNull(buckets.deletedAt)))
+        .returning();
 
-    if (!updated) {
-      throw new AppError('NOT_FOUND', 404, 'Bucket not found');
-    }
+      if (!row) {
+        throw new AppError('NOT_FOUND', 404, 'Bucket not found');
+      }
+      return row;
+    });
 
     await this.invalidateOverviewCache(userId);
     await this.auditLogsService.record({
@@ -755,27 +758,31 @@ export class BucketsService {
     }
     const input = parsed.data;
 
-    const { bucket } = await this.verifyOwnership(userId, bucketId);
-    if (input.confirmName !== bucket.rustfsBucketName) {
-      throw new AppError(
-        'VALIDATION_ERROR',
-        400,
-        `Confirmation name must match "${bucket.rustfsBucketName}"`,
-      );
-    }
+    const bucket = await this.redis.withUserLock(userId, async () => {
+      const { bucket: ownedBucket } = await this.verifyOwnership(userId, bucketId);
+      if (input.confirmName !== ownedBucket.rustfsBucketName) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          400,
+          `Confirmation name must match "${ownedBucket.rustfsBucketName}"`,
+        );
+      }
 
-    await this.rustfsS3.emptyBucketAll(bucket.rustfsBucketName);
+      await this.rustfsS3.emptyBucketAll(ownedBucket.rustfsBucketName);
 
-    const now = new Date();
-    await this.db
-      .update(buckets)
-      .set({
-        usedBytesCached: 0,
-        objectCountCached: 0,
-        usageSyncedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(buckets.id, bucket.id));
+      const now = new Date();
+      await this.db
+        .update(buckets)
+        .set({
+          usedBytesCached: 0,
+          objectCountCached: 0,
+          usageSyncedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(buckets.id, ownedBucket.id));
+
+      return ownedBucket;
+    });
 
     await this.invalidateOverviewCache(userId);
     await this.auditLogsService.record({

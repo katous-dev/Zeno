@@ -442,17 +442,19 @@ export class AdminService {
 					);
 			});
 
-			await this.redis.setEx(
-				this.jwtBlacklistKey(user.id),
-				ADMIN_JWT_BLACKLIST_TTL_SECONDS,
-				'1',
-			);
-
 			let iamPolicyMutated = false;
 			let iamDisabled = false;
+			let blacklistSet = false;
 			const privatizedBuckets: string[] = [];
 
 			try {
+				await this.redis.setEx(
+					this.jwtBlacklistKey(user.id),
+					ADMIN_JWT_BLACKLIST_TTL_SECONDS,
+					'1',
+				);
+				blacklistSet = true;
+
 				// Layer 2: Attach Explicit Deny policy + disable parent IAM user (blocks IAM & child Service Accounts)
 				if (user.iamProvisionedAt !== null) {
 					await this.rustfsAdmin.attachUserPolicy(
@@ -483,31 +485,35 @@ export class AdminService {
 				}
 			} catch (err) {
 				// Compensating rollback to avoid split-brain between DB/Redis and RustFS
-				if (iamDisabled) {
-					await this.rustfsAdmin
-						.setIamUserStatus(user.rustfsIamUser, true)
+				if (previousStatus !== 'suspended') {
+					if (iamDisabled) {
+						await this.rustfsAdmin
+							.setIamUserStatus(user.rustfsIamUser, true)
+							.catch(() => undefined);
+					}
+					if (iamPolicyMutated) {
+						await this.rustfsAdmin
+							.attachUserPolicy(
+								user.rustfsIamUser,
+								`tenant-${user.rustfsIamUser}`,
+								buildTenantIamPolicy(user.bucketPrefix),
+							)
+							.catch(() => undefined);
+					}
+					if (blacklistSet) {
+						await this.redis
+							.del(this.jwtBlacklistKey(user.id))
+							.catch(() => undefined);
+					}
+					await this.db
+						.update(users)
+						.set({
+							status: previousStatus,
+							updatedAt: new Date(),
+						})
+						.where(eq(users.id, user.id))
 						.catch(() => undefined);
 				}
-				if (iamPolicyMutated) {
-					await this.rustfsAdmin
-						.attachUserPolicy(
-							user.rustfsIamUser,
-							`tenant-${user.rustfsIamUser}`,
-							buildTenantIamPolicy(user.bucketPrefix),
-						)
-						.catch(() => undefined);
-				}
-				await this.redis
-					.del(this.jwtBlacklistKey(user.id))
-					.catch(() => undefined);
-				await this.db
-					.update(users)
-					.set({
-						status: previousStatus,
-						updatedAt: new Date(),
-					})
-					.where(eq(users.id, user.id))
-					.catch(() => undefined);
 				throw err;
 			}
 
@@ -723,6 +729,7 @@ export class AdminService {
 					rustfsBucketName: string;
 					nextBytes: number;
 					restoreBytes: number;
+					originalQuotaBytes: number;
 				}> = [];
 				let persistBucketQuotasInPhase2 = false;
 
@@ -736,6 +743,7 @@ export class AdminService {
 						restoreBytes: lockedUser.isOverQuota
 							? Math.max(Math.trunc(b.usedBytes), 1)
 							: b.quotaBytes,
+						originalQuotaBytes: b.quotaBytes,
 					}));
 				} else if (newEffectiveLimit < totalAllocated) {
 					nextIsOverQuota = false;
@@ -757,6 +765,7 @@ export class AdminService {
 							restoreBytes: lockedUser.isOverQuota
 								? Math.max(Math.trunc(b.usedBytes), 1)
 								: b.quotaBytes,
+							originalQuotaBytes: b.quotaBytes,
 						}));
 						nextAllocatedBytes = quotaTargets.reduce(
 							(sum, item) => sum + item.nextBytes,
@@ -788,6 +797,7 @@ export class AdminService {
 							rustfsBucketName: b.rustfsBucketName,
 							nextBytes: b.quotaBytes,
 							restoreBytes: Math.max(Math.trunc(b.usedBytes), 1),
+							originalQuotaBytes: b.quotaBytes,
 						}));
 					}
 				}
@@ -821,6 +831,22 @@ export class AdminService {
 						.catch(() => undefined);
 				}
 			};
+			const rollbackDbRecoveryQuotas = async () => {
+				if (planState.scenario !== 'over_quota_recovery_rebalance') {
+					return;
+				}
+				const rollbackNow = new Date();
+				for (const target of planState.quotaTargets) {
+					await this.db
+						.update(buckets)
+						.set({
+							quotaBytes: target.originalQuotaBytes,
+							updatedAt: rollbackNow,
+						})
+						.where(eq(buckets.id, target.bucketId))
+						.catch(() => undefined);
+				}
+			};
 
 			try {
 				for (const t of planState.quotaTargets) {
@@ -835,6 +861,7 @@ export class AdminService {
 				}
 			} catch (err) {
 				await rollbackRustfsQuotas();
+				await rollbackDbRecoveryQuotas();
 				throw err;
 			}
 
@@ -876,6 +903,7 @@ export class AdminService {
 				});
 			} catch (dbErr) {
 				await rollbackRustfsQuotas();
+				await rollbackDbRecoveryQuotas();
 				throw dbErr;
 			}
 
