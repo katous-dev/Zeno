@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 export interface M3SelectOption<V extends string = string> {
   value: V;
@@ -90,6 +91,7 @@ export function M3Select<V extends string = string>({
   const [filterQuery, setFilterQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [position, setPosition] = useState<FloatingPosition | null>(null);
+  const [usePortal, setUsePortal] = useState(false);
 
   const isSearchable = searchable ?? options.length > 6;
 
@@ -98,19 +100,27 @@ export function M3Select<V extends string = string>({
     [options, value],
   );
 
-  const filteredOptions = useMemo(() => {
-    const q = filterQuery.trim().toLowerCase();
-    if (!isSearchable || !q) {
-      return options;
-    }
-    return options.filter(
-      (opt) =>
-        opt.label.toLowerCase().includes(q) ||
-        opt.value.toLowerCase().includes(q) ||
-        (opt.description ?? '').toLowerCase().includes(q) ||
-        (opt.badge ?? '').toLowerCase().includes(q),
-    );
-  }, [options, filterQuery, isSearchable]);
+  const filterOptionsByQuery = useCallback(
+    (query: string) => {
+      const q = query.trim().toLowerCase();
+      if (!isSearchable || !q) {
+        return options;
+      }
+      return options.filter(
+        (opt) =>
+          opt.label.toLowerCase().includes(q) ||
+          opt.value.toLowerCase().includes(q) ||
+          (opt.description ?? '').toLowerCase().includes(q) ||
+          (opt.badge ?? '').toLowerCase().includes(q),
+      );
+    },
+    [options, isSearchable],
+  );
+
+  const filteredOptions = useMemo(
+    () => filterOptionsByQuery(filterQuery),
+    [filterOptionsByQuery, filterQuery],
+  );
 
   const computePosition = useCallback((): FloatingPosition | null => {
     const trigger = triggerRef.current;
@@ -161,7 +171,8 @@ export function M3Select<V extends string = string>({
     setFilterQuery('');
     const selectedIdx = options.findIndex((opt) => opt.value === value && !opt.disabled);
     const fallbackIdx = options.findIndex((opt) => !opt.disabled);
-    setActiveIndex(selectedIdx >= 0 ? selectedIdx : Math.max(0, fallbackIdx));
+    setActiveIndex(selectedIdx >= 0 ? selectedIdx : fallbackIdx);
+    setUsePortal(!containerRef.current?.closest('dialog'));
     setPosition(computePosition());
     setOpen(true);
   }, [disabled, options, value, computePosition]);
@@ -182,7 +193,10 @@ export function M3Select<V extends string = string>({
 
     function handlePointerDown(event: PointerEvent) {
       const target = event.target as Node | null;
-      if (target && containerRef.current?.contains(target)) {
+      if (
+        target &&
+        (containerRef.current?.contains(target) || popoverRef.current?.contains(target))
+      ) {
         return;
       }
       closeMenu(false);
@@ -299,6 +313,137 @@ export function M3Select<V extends string = string>({
 
   const sizeClasses = size === 'sm' ? 'min-h-8 px-2.5 py-1 text-xs' : 'min-h-11 px-3.5 py-2 text-xs';
 
+  const popoverElement =
+    open && position ? (
+      <div
+        ref={popoverRef}
+        data-m3-select-popover="true"
+        style={popoverStyle}
+        className="z-50 rounded-2xl overflow-hidden flex flex-col"
+      >
+        {isSearchable && (
+          <div
+            className="p-2 shrink-0"
+            style={{ borderBottom: '1px solid var(--md-outline-variant)' }}
+          >
+            <div className="relative">
+              <Search
+                className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                style={{ color: 'var(--md-on-surface-variant)' }}
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                aria-label="Tìm kiếm lựa chọn"
+                value={filterQuery}
+                onChange={(e) => {
+                  const nextQuery = e.target.value;
+                  const nextFiltered = filterOptionsByQuery(nextQuery);
+                  setFilterQuery(nextQuery);
+                  setActiveIndex(nextFiltered.findIndex((opt) => !opt.disabled));
+                }}
+                onKeyDown={handleMenuKeyDown}
+                placeholder={searchPlaceholder}
+                className="md-input w-full min-h-8 pl-8 pr-2.5 py-1 text-xs rounded-xl"
+              />
+            </div>
+          </div>
+        )}
+
+        <div
+          id={listboxId}
+          // biome-ignore lint/a11y/useSemanticElements: custom M3 WAI-ARIA listbox popover
+          role="listbox"
+          tabIndex={-1}
+          style={{
+            maxHeight: `${Math.max(100, position.maxHeight - (isSearchable ? 48 : 0))}px`,
+          }}
+          className="overflow-y-auto p-1.5 space-y-0.5"
+        >
+          {filteredOptions.length === 0 ? (
+            <div
+              className="py-5 px-3 text-center text-xs"
+              style={{ color: 'var(--md-on-surface-variant)' }}
+            >
+              Không tìm thấy lựa chọn phù hợp
+            </div>
+          ) : (
+            filteredOptions.map((opt, idx) => {
+              const isSelected = opt.value === value;
+              const isHighlighted = idx === activeIndex;
+
+              return (
+                <div
+                  key={opt.value}
+                  // biome-ignore lint/a11y/useSemanticElements: custom M3 WAI-ARIA option item
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={isSelected}
+                  aria-disabled={opt.disabled ? true : undefined}
+                  onMouseEnter={() => {
+                    if (!opt.disabled) {
+                      setActiveIndex(idx);
+                    }
+                  }}
+                  onClick={() => selectOptionAt(idx)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      selectOptionAt(idx);
+                    }
+                  }}
+                  className={`min-h-9 px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 select-none transition-colors ${
+                    opt.disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
+                  } ${mono ? 'font-mono-tech tabular-nums' : ''}`}
+                  style={
+                    isSelected
+                      ? {
+                          backgroundColor: 'var(--md-primary-container)',
+                          color: 'var(--md-on-primary-container)',
+                        }
+                      : isHighlighted
+                        ? {
+                            backgroundColor: 'var(--md-surface-container)',
+                            color: 'var(--md-on-surface)',
+                          }
+                        : {
+                            color: 'var(--md-on-surface)',
+                          }
+                  }
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`truncate ${isSelected ? 'font-semibold' : ''}`}>
+                        {opt.label}
+                      </span>
+                      {opt.badge && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full chip-neutral shrink-0 font-sans">
+                          {opt.badge}
+                        </span>
+                      )}
+                    </div>
+                    {opt.description && (
+                      <div
+                        className="text-[11px] truncate mt-0.5 font-sans"
+                        style={{ color: 'var(--md-on-surface-variant)' }}
+                      >
+                        {opt.description}
+                      </div>
+                    )}
+                  </div>
+
+                  {isSelected && (
+                    <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    ) : null;
+
   return (
     <div ref={containerRef} className={`relative inline-block ${className}`}>
       {name ? <input type="hidden" name={name} value={value} /> : null}
@@ -350,133 +495,10 @@ export function M3Select<V extends string = string>({
         />
       </button>
 
-      {open && position && (
-        <div
-          ref={popoverRef}
-          data-m3-select-popover="true"
-          style={popoverStyle}
-          className="z-50 rounded-2xl overflow-hidden flex flex-col"
-        >
-          {isSearchable && (
-            <div
-              className="p-2 shrink-0"
-              style={{ borderBottom: '1px solid var(--md-outline-variant)' }}
-            >
-              <div className="relative">
-                <Search
-                  className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{ color: 'var(--md-on-surface-variant)' }}
-                  aria-hidden="true"
-                />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  aria-label="Tìm kiếm lựa chọn"
-                  value={filterQuery}
-                  onChange={(e) => {
-                    setFilterQuery(e.target.value);
-                    setActiveIndex(0);
-                  }}
-                  onKeyDown={handleMenuKeyDown}
-                  placeholder={searchPlaceholder}
-                  className="md-input w-full min-h-8 pl-8 pr-2.5 py-1 text-xs rounded-xl"
-                />
-              </div>
-            </div>
-          )}
-
-          <div
-            id={listboxId}
-            // biome-ignore lint/a11y/useSemanticElements: custom M3 WAI-ARIA listbox popover
-            role="listbox"
-            tabIndex={-1}
-            style={{
-              maxHeight: `${Math.max(100, position.maxHeight - (isSearchable ? 48 : 0))}px`,
-            }}
-            className="overflow-y-auto p-1.5 space-y-0.5"
-          >
-            {filteredOptions.length === 0 ? (
-              <div
-                className="py-5 px-3 text-center text-xs"
-                style={{ color: 'var(--md-on-surface-variant)' }}
-              >
-                Không tìm thấy lựa chọn phù hợp
-              </div>
-            ) : (
-              filteredOptions.map((opt, idx) => {
-                const isSelected = opt.value === value;
-                const isHighlighted = idx === activeIndex;
-
-                return (
-                  <div
-                    key={opt.value}
-                    // biome-ignore lint/a11y/useSemanticElements: custom M3 WAI-ARIA option item
-                    role="option"
-                    tabIndex={-1}
-                    aria-selected={isSelected}
-                    aria-disabled={opt.disabled ? true : undefined}
-                    onMouseEnter={() => {
-                      if (!opt.disabled) {
-                        setActiveIndex(idx);
-                      }
-                    }}
-                    onClick={() => selectOptionAt(idx)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        selectOptionAt(idx);
-                      }
-                    }}
-                    className={`min-h-9 px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 select-none transition-colors ${
-                      opt.disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
-                    } ${mono ? 'font-mono-tech tabular-nums' : ''}`}
-                    style={
-                      isSelected
-                        ? {
-                            backgroundColor: 'var(--md-primary-container)',
-                            color: 'var(--md-on-primary-container)',
-                          }
-                        : isHighlighted
-                          ? {
-                              backgroundColor: 'var(--md-surface-container)',
-                              color: 'var(--md-on-surface)',
-                            }
-                          : {
-                              color: 'var(--md-on-surface)',
-                            }
-                    }
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className={`truncate ${isSelected ? 'font-semibold' : ''}`}>
-                          {opt.label}
-                        </span>
-                        {opt.badge && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full chip-neutral shrink-0 font-sans">
-                            {opt.badge}
-                          </span>
-                        )}
-                      </div>
-                      {opt.description && (
-                        <div
-                          className="text-[11px] truncate mt-0.5 font-sans"
-                          style={{ color: 'var(--md-on-surface-variant)' }}
-                        >
-                          {opt.description}
-                        </div>
-                      )}
-                    </div>
-
-                    {isSelected && (
-                      <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
+      {popoverElement &&
+        (usePortal && typeof document !== 'undefined'
+          ? createPortal(popoverElement, document.body)
+          : popoverElement)}
     </div>
   );
 }

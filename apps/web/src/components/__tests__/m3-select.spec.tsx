@@ -159,4 +159,53 @@ describe('M3Select Material Design 3 Dropdown', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(onDialogClose).not.toHaveBeenCalled();
   });
+
+  it('highlights first non-disabled match when filtering search and portals outside <dialog> while staying inline inside <dialog>', () => {
+    const onValueChange = vi.fn();
+    const optionsWithLeadingDisabled: M3SelectOption[] = [
+      { value: 'alpha-disabled', label: 'Alpha Disabled', disabled: true },
+      { value: 'alpha-active', label: 'Alpha Active' },
+      { value: 'beta-1', label: 'Beta 1' },
+      { value: 'beta-2', label: 'Beta 2' },
+      { value: 'beta-3', label: 'Beta 3' },
+      { value: 'beta-4', label: 'Beta 4' },
+      { value: 'beta-5', label: 'Beta 5' },
+    ];
+
+    render(
+      <div className="overflow-hidden">
+        <M3Select
+          ariaLabel="Outside dialog select"
+          value="beta-1"
+          options={optionsWithLeadingDisabled}
+          onValueChange={onValueChange}
+        />
+        <M3Dialog open={true} onClose={vi.fn()} title="Trong hộp thoại">
+          <M3Select
+            ariaLabel="Inside dialog select"
+            value="read_write"
+            options={SHORT_OPTIONS}
+            onValueChange={vi.fn()}
+          />
+        </M3Dialog>
+      </div>,
+    );
+
+    // 1. Outside <dialog>: popover portals to document.body AND search skips disabled index 0
+    const outsideTrigger = screen.getByRole('button', { name: 'Outside dialog select' });
+    fireEvent.click(outsideTrigger);
+    const outsidePopover = document.body.querySelector('[data-m3-select-popover="true"]');
+    expect(outsidePopover?.parentElement).toBe(document.body);
+
+    const searchBox = screen.getByRole('searchbox', { name: 'Tìm kiếm lựa chọn' });
+    fireEvent.change(searchBox, { target: { value: 'Alpha' } });
+    fireEvent.keyDown(searchBox, { key: 'Enter' });
+    expect(onValueChange).toHaveBeenCalledWith('alpha-active');
+
+    // 2. Inside <dialog>: popover remains inside <dialog> top-layer subtree
+    const insideTrigger = screen.getByRole('button', { name: 'Inside dialog select' });
+    fireEvent.click(insideTrigger);
+    const insidePopover = document.body.querySelector('[data-m3-select-popover="true"]');
+    expect(insidePopover?.closest('dialog')).not.toBeNull();
+  });
 });

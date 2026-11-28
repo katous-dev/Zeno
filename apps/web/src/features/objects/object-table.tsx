@@ -609,9 +609,9 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
     [buckets, bucketName],
   );
 
-  const lastBucketNameRef = useRef(bucketName);
-  if (lastBucketNameRef.current !== bucketName) {
-    lastBucketNameRef.current = bucketName;
+  const [trackedBucketName, setTrackedBucketName] = useState(bucketName);
+  if (trackedBucketName !== bucketName) {
+    setTrackedBucketName(bucketName);
     setCurrentPrefix('');
     setSelectedRowIds(new Set());
     setInspectedObject(null);

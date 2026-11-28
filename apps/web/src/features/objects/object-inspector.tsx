@@ -74,9 +74,9 @@ export function ObjectInspector({
   const isImage = isPreviewableImage(mimeType);
   const isPdf = isPreviewablePdf(mimeType);
 
-  const lastObjectKeyRef = useRef(objectKey);
-  if (lastObjectKeyRef.current !== objectKey) {
-    lastObjectKeyRef.current = objectKey;
+  const [trackedObjectKey, setTrackedObjectKey] = useState(objectKey);
+  if (trackedObjectKey !== objectKey) {
+    setTrackedObjectKey(objectKey);
     setCopiedShare(false);
     setActionError(null);
     setImageLoadFailed(false);

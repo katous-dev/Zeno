@@ -514,6 +514,23 @@ describe('Task 12: Virtualized Object Browser, SideSheet Inspector & Upload Queu
     });
     expect(await screen.findByText('image/svg+xml')).toBeDefined();
     expect(screen.queryByAltText('vector.svg')).toBeNull();
+
+    // Verify imageLoadFailed & copiedShare reset cleanly when switching from broken image to another image
+    await act(async () => {
+      fireEvent.click(screen.getByText('photo.png'));
+    });
+    const imgNode = await screen.findByAltText('photo.png');
+    fireEvent.error(imgNode);
+    expect(screen.queryByAltText('photo.png')).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('guide.pdf'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('photo.png'));
+    });
+    expect(await screen.findByAltText('photo.png')).toBeDefined();
+    expect(screen.getByRole('button', { name: /Sao chép Presigned URL/i })).toBeDefined();
   });
 
   it('supports accessible "Tải file lên" button and drag-and-drop into persistent UploadQueueWidget', async () => {
