@@ -241,6 +241,7 @@ export function ObjectInspector({
                   src={shareUrl}
                   alt={fileName}
                   loading="lazy"
+                  referrerPolicy="no-referrer"
                   onError={() => setImageLoadFailed(true)}
                   className="max-h-52 w-auto mx-auto rounded-xl object-contain"
                 />
@@ -256,6 +257,7 @@ export function ObjectInspector({
                 <iframe
                   src={shareUrl}
                   title={`Xem trước PDF: ${fileName}`}
+                  referrerPolicy="no-referrer"
                   className="w-full h-60 rounded-xl border-0 bg-white"
                 />
                 <div

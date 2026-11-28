@@ -21,7 +21,11 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { folderPrefixSchema, objectKeySchema } from '@rustfs-cloud/shared';
 import { ENV_CONFIG, type EnvConfig } from '../../config/env';
-import { buildContentDispositionAttachment, buildPublicReadBucketPolicy } from './policy-builder';
+import {
+  buildContentDispositionAttachment,
+  buildPublicReadBucketPolicy,
+  resolvePreviewResponseHeaders,
+} from './policy-builder';
 import { StorageDomainError, mapStorageError } from './storage.errors';
 
 export interface ObjectSummaryItem {
@@ -498,6 +502,7 @@ export class RustfsS3Service implements OnModuleDestroy {
     const expiresInSec = opts.expiresInSec ?? DEFAULT_PRESIGN_EXPIRES_SEC;
 
     try {
+      const previewHeaders = opts.download ? null : resolvePreviewResponseHeaders(safeKey);
       const url = await getSignedUrl(
         this.publicSignerClient,
         new GetObjectCommand({
@@ -505,7 +510,12 @@ export class RustfsS3Service implements OnModuleDestroy {
           Key: safeKey,
           ...(opts.download
             ? { ResponseContentDisposition: buildContentDispositionAttachment(safeKey) }
-            : {}),
+            : {
+                ResponseContentType: previewHeaders?.contentType,
+                ResponseContentDisposition: previewHeaders?.forceAttachment
+                  ? buildContentDispositionAttachment(safeKey)
+                  : 'inline',
+              }),
         }),
         { expiresIn: expiresInSec },
       );

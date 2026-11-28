@@ -418,6 +418,12 @@ describe('Task 12: Virtualized Object Browser, SideSheet Inspector & Upload Queu
               lastModified: '2026-11-22T06:05:00.000Z',
               etag: '"pdf-etag"',
             },
+            {
+              key: 'vector.svg',
+              sizeBytes: 12_000,
+              lastModified: '2026-11-22T06:10:00.000Z',
+              etag: '"svg-etag"',
+            },
           ],
           nextCursor: null,
         } satisfies ListObjectsResponseDto);
@@ -460,6 +466,7 @@ describe('Task 12: Virtualized Object Browser, SideSheet Inspector & Upload Queu
 
     const previewImg = (await screen.findByAltText('photo.png')) as HTMLImageElement;
     expect(previewImg.src).toContain('photo.png?dl=false&exp=900');
+    expect(previewImg.getAttribute('referrerpolicy')).toBe('no-referrer');
     expect(presignGetCalls).toContainEqual({
       key: 'photo.png',
       download: false,
@@ -499,6 +506,14 @@ describe('Task 12: Virtualized Object Browser, SideSheet Inspector & Upload Queu
     });
     const pdfFrame = (await screen.findByTitle(/Xem trước PDF: guide\.pdf/i)) as HTMLIFrameElement;
     expect(pdfFrame.src).toContain('guide.pdf?dl=false&exp=900');
+    expect(pdfFrame.getAttribute('referrerpolicy')).toBe('no-referrer');
+
+    // Switch to SVG object -> does NOT render inline <img> preview (binary fallback instead)
+    await act(async () => {
+      fireEvent.click(screen.getByText('vector.svg'));
+    });
+    expect(await screen.findByText('image/svg+xml')).toBeDefined();
+    expect(screen.queryByAltText('vector.svg')).toBeNull();
   });
 
   it('supports accessible "Tải file lên" button and drag-and-drop into persistent UploadQueueWidget', async () => {

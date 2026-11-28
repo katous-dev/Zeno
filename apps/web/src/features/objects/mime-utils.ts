@@ -44,8 +44,18 @@ export function inferContentType(keyOrFileName: string, explicitMime?: string): 
   return 'application/octet-stream';
 }
 
+const SAFE_PREVIEWABLE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'image/x-icon',
+]);
+
 export function isPreviewableImage(mimeType: string): boolean {
-  return mimeType.startsWith('image/');
+  return SAFE_PREVIEWABLE_IMAGE_MIMES.has(mimeType);
 }
 
 export function isPreviewablePdf(mimeType: string): boolean {

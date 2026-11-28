@@ -5,6 +5,7 @@ import {
   buildServiceAccountSessionPolicy,
   buildSuspendDenyPolicy,
   buildTenantIamPolicy,
+  resolvePreviewResponseHeaders,
 } from '../policy-builder';
 
 describe('policy-builder', () => {
@@ -90,5 +91,35 @@ describe('policy-builder', () => {
     expect(header).not.toMatch(/[\r\n"\\]/);
     expect(header).toContain(encodeURIComponent('Hóa đơn tháng 11.pdf'));
     expect(header).not.toContain('finance');
+  });
+
+  it('resolves safe inline ResponseContentType for allowlisted types and forces attachment for active/unknown types', () => {
+    expect(resolvePreviewResponseHeaders('docs/report.PDF')).toEqual({
+      contentType: 'application/pdf',
+      forceAttachment: false,
+    });
+    expect(resolvePreviewResponseHeaders('img/photo.webp')).toEqual({
+      contentType: 'image/webp',
+      forceAttachment: false,
+    });
+    expect(resolvePreviewResponseHeaders('data/summary.json')).toEqual({
+      contentType: 'application/json',
+      forceAttachment: false,
+    });
+
+    for (const unsafeKey of [
+      'evil.html',
+      'evil.HTM',
+      'vector.svg',
+      'hack.pdf.html',
+      'scripts/app.js',
+      'feed.xml',
+      'readme-without-ext',
+    ]) {
+      expect(resolvePreviewResponseHeaders(unsafeKey)).toEqual({
+        contentType: 'application/octet-stream',
+        forceAttachment: true,
+      });
+    }
   });
 });

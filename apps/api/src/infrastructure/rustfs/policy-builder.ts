@@ -203,3 +203,48 @@ export function buildContentDispositionAttachment(rawFilename: string): string {
 
   return `attachment; filename=${asciiToken}; filename*=UTF-8''${encodedUtf8}`;
 }
+
+export interface PreviewResponseHeaders {
+  contentType: string;
+  forceAttachment: boolean;
+}
+
+const SAFE_INLINE_PREVIEW_MIME_BY_EXT: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  txt: 'text/plain; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  json: 'application/json',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+};
+
+export function resolvePreviewResponseHeaders(rawKey: string): PreviewResponseHeaders {
+  const segments = rawKey.split('/').filter((segment) => segment.length > 0);
+  const baseSegment = segments.length > 0 ? (segments[segments.length - 1] ?? '') : rawKey;
+  const dotIdx = baseSegment.lastIndexOf('.');
+  if (dotIdx >= 0 && dotIdx < baseSegment.length - 1) {
+    const ext = baseSegment.slice(dotIdx + 1).toLowerCase();
+    const safeMime = SAFE_INLINE_PREVIEW_MIME_BY_EXT[ext];
+    if (safeMime) {
+      return {
+        contentType: safeMime,
+        forceAttachment: false,
+      };
+    }
+  }
+
+  return {
+    contentType: 'application/octet-stream',
+    forceAttachment: true,
+  };
+}

@@ -848,4 +848,54 @@ describe('ObjectsModule, Virtual Folders & Multipart Last-Part Size Enforcement'
 		expect(suspendedRes.statusCode).toBe(403);
 		expect(suspendedRes.json().error.code).toBe('ACCOUNT_SUSPENDED');
 	}, 30_000);
+
+	it('forces safe ResponseContentType and attachment disposition on presign-get preview to prevent Content-Type XSS', async () => {
+		const plan = await createTestPlan({ maxFileSizeBytes: 50 * MiB });
+		const user = await createTestUser(plan.id);
+		const bucket = await createLiveBucket(user.id, 'preview-xss-bkt', 100 * MiB);
+		const headers = makeBearerHeader(user);
+
+		const htmlPayload = Buffer.from('<script>alert(1)</script>', 'utf8');
+		for (const key of ['spoofed.pdf', 'landing.html', 'logo.svg']) {
+			const putSigned = await objectsService.presignPut(user.id, bucket.id, {
+				key,
+				contentType: 'text/html',
+				sizeBytes: htmlPayload.byteLength,
+			});
+			const putRes = await fetch(putSigned.url, {
+				method: 'PUT',
+				headers: { 'content-type': 'text/html' },
+				body: htmlPayload,
+			});
+			expect(putRes.status).toBe(200);
+		}
+
+		const pdfPreviewRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${bucket.id}/objects/presign-get`,
+			headers,
+			payload: { key: 'spoofed.pdf', download: false },
+		});
+		expect(pdfPreviewRes.statusCode).toBe(200);
+		const pdfFetch = await fetch(pdfPreviewRes.json<{ url: string }>().url);
+		expect(pdfFetch.status).toBe(200);
+		expect(pdfFetch.headers.get('content-type')).toContain('application/pdf');
+		expect(pdfFetch.headers.get('content-disposition')).toBe('inline');
+		await pdfFetch.arrayBuffer();
+
+		for (const unsafeKey of ['landing.html', 'logo.svg']) {
+			const unsafePreviewRes = await app.inject({
+				method: 'POST',
+				url: `/api/buckets/${bucket.id}/objects/presign-get`,
+				headers,
+				payload: { key: unsafeKey, download: false },
+			});
+			expect(unsafePreviewRes.statusCode).toBe(200);
+			const unsafeFetch = await fetch(unsafePreviewRes.json<{ url: string }>().url);
+			expect(unsafeFetch.status).toBe(200);
+			expect(unsafeFetch.headers.get('content-type')).toContain('application/octet-stream');
+			expect(unsafeFetch.headers.get('content-disposition')).toContain('attachment');
+			await unsafeFetch.arrayBuffer();
+		}
+	}, 30_000);
 });
