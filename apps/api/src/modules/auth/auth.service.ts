@@ -40,6 +40,8 @@ export const REFRESH_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const VERIFY_EMAIL_TTL_MS = 24 * 60 * 60 * 1000;
 const RESET_PASSWORD_TTL_MS = 15 * 60 * 1000;
 const MAIL_RATE_LIMIT_TTL_SECONDS = 60;
+const LOGIN_FAIL_WINDOW_SECONDS = 15 * 60;
+const LOGIN_FAIL_MAX_ATTEMPTS = 10;
 const JWT_BLACKLIST_TTL_SECONDS = 15 * 60;
 const REFRESH_GRACE_WINDOW_MS = 5_000;
 
@@ -356,6 +358,17 @@ export class AuthService {
 
   async login(input: LoginInput, meta: ClientMeta) {
     const email = input.email.trim().toLowerCase();
+    const normalizedIp = normalizeIp(meta.ipAddress);
+    const loginFailKey = `auth:login_fail:${normalizedIp ?? 'unknown'}:${email}`;
+    const rawFailCount = await this.redis.get(loginFailKey);
+    if (rawFailCount !== null && Number(rawFailCount) >= LOGIN_FAIL_MAX_ATTEMPTS) {
+      throw new AppError(
+        'RATE_LIMITED',
+        429,
+        'Too many failed sign-in attempts. Please try again later.',
+      );
+    }
+
     const user = await this.db.query.users.findFirst({
       where: eq(users.email, email),
     });
@@ -363,13 +376,17 @@ export class AuthService {
     if (!user) {
       const dummyHash = await DUMMY_ARGON2_HASH_PROMISE;
       await verify(dummyHash, input.password).catch(() => false);
+      await this.redis.incrementRateLimit(loginFailKey, LOGIN_FAIL_WINDOW_SECONDS);
       throw new AppError('INVALID_CREDENTIALS', 401, 'Invalid email or password');
     }
 
     const passwordValid = await verify(user.passwordHash, input.password).catch(() => false);
     if (!passwordValid) {
+      await this.redis.incrementRateLimit(loginFailKey, LOGIN_FAIL_WINDOW_SECONDS);
       throw new AppError('INVALID_CREDENTIALS', 401, 'Invalid email or password');
     }
+
+    await this.redis.del(loginFailKey);
 
     if (user.status === 'pending') {
       throw new AppError(

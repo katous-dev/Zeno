@@ -11,6 +11,7 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { CurrentUser, JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OriginCsrfGuard } from '../../common/guards/origin-csrf.guard';
+import { RateLimit, RateLimitGuard } from '../../common/guards/rate-limit.guard';
 import { ENV_CONFIG, type EnvConfig } from '../../config/env';
 import { AuthService, REFRESH_COOKIE_NAME, REFRESH_SESSION_TTL_SECONDS } from './auth.service';
 
@@ -26,6 +27,8 @@ export class AuthController {
   }
 
   @Post('register')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ namespace: 'auth_register', limit: 15, windowSeconds: 300 })
   async register(@Body() body: unknown) {
     const input = registerSchema.parse(body);
     return this.authService.register(input);
@@ -33,6 +36,8 @@ export class AuthController {
 
   @Post('verify-email')
   @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ namespace: 'auth_verify', limit: 20, windowSeconds: 300 })
   async verifyEmail(@Body() body: unknown) {
     const input = verifyEmailSchema.parse(body);
     return this.authService.verifyEmail(input);
@@ -40,6 +45,8 @@ export class AuthController {
 
   @Post('resend-verification')
   @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ namespace: 'auth_resend', limit: 15, windowSeconds: 300 })
   async resendVerification(@Body() body: unknown) {
     const input = resendVerificationSchema.parse(body);
     return this.authService.resendVerification(input);
@@ -47,6 +54,8 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ namespace: 'auth_login_ip', limit: 30, windowSeconds: 60 })
   async login(
     @Body() body: unknown,
     @Req() req: FastifyRequest,
@@ -68,7 +77,8 @@ export class AuthController {
 
   @Post('refresh')
   @HttpCode(200)
-  @UseGuards(OriginCsrfGuard)
+  @UseGuards(OriginCsrfGuard, RateLimitGuard)
+  @RateLimit({ namespace: 'auth_refresh', limit: 60, windowSeconds: 60 })
   async refresh(@Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const rawRefreshToken = req.cookies?.[REFRESH_COOKIE_NAME];
     const result = await this.authService.refresh(rawRefreshToken, {
@@ -104,6 +114,8 @@ export class AuthController {
 
   @Post('forgot-password')
   @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ namespace: 'auth_forgot', limit: 15, windowSeconds: 300 })
   async forgotPassword(@Body() body: unknown) {
     const input = forgotPasswordSchema.parse(body);
     return this.authService.forgotPassword(input);
@@ -111,6 +123,8 @@ export class AuthController {
 
   @Post('reset-password')
   @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ namespace: 'auth_reset', limit: 15, windowSeconds: 300 })
   async resetPassword(@Body() body: unknown) {
     const input = resetPasswordSchema.parse(body);
     return this.authService.resetPassword(input);

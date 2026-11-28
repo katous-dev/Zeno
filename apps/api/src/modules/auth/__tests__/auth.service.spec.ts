@@ -1001,4 +1001,101 @@ describe('AuthModule, MailModule, Guards & 5s Grace Reuse Detection', () => {
     });
     expect(activeDeviceRow?.revokedAt).toBeNull();
   });
+
+  it('enforces per-IP rate limiting on /api/auth/* and failed-login throttling per (ip, email)', async () => {
+    const suffix = randomBytes(4).toString('hex');
+    const targetEmail = `ratelimit-${suffix}@test.local`;
+    createdEmails.push(targetEmail);
+
+    const attackerIp = '198.51.100.201';
+    const otherIp = '198.51.100.202';
+    const regSpamIp = '198.51.100.203';
+    const cleanupKeys = [
+      `rl:auth_login_ip:${attackerIp}`,
+      `rl:auth_login_ip:${otherIp}`,
+      `rl:auth_register:${regSpamIp}`,
+      `auth:login_fail:${attackerIp}:${targetEmail}`,
+      `auth:login_fail:${otherIp}:${targetEmail}`,
+    ];
+
+    await redis.del(...cleanupKeys);
+
+    try {
+      await authService.register({
+        email: targetEmail,
+        password: 'StrongPassword123!',
+        fullName: 'Rate Limit User',
+      });
+      const verifyToken = await waitForMailpitToken(targetEmail);
+      await authService.verifyEmail({ token: verifyToken });
+
+      for (let i = 0; i < 10; i++) {
+        const wrongRes = await app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          remoteAddress: '127.0.0.1',
+          headers: { 'x-forwarded-for': attackerIp },
+          payload: { email: targetEmail, password: 'WrongPassword123!' },
+        });
+        expect(wrongRes.statusCode).toBe(401);
+        expect(wrongRes.json().error.code).toBe('INVALID_CREDENTIALS');
+      }
+
+      // 11th attempt from attackerIp for same email -> 429 RATE_LIMITED
+      const blockedLoginRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': attackerIp },
+        payload: { email: targetEmail, password: 'StrongPassword123!' },
+      });
+      expect(blockedLoginRes.statusCode).toBe(429);
+      expect(blockedLoginRes.json().error.code).toBe('RATE_LIMITED');
+
+      // Different IP still succeeds and clears its own failed counter if any
+      const legitWrongOnce = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': otherIp },
+        payload: { email: targetEmail, password: 'WrongPassword123!' },
+      });
+      expect(legitWrongOnce.statusCode).toBe(401);
+
+      const legitSuccessRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': otherIp },
+        payload: { email: targetEmail, password: 'StrongPassword123!' },
+      });
+      expect(legitSuccessRes.statusCode).toBe(200);
+      expect(await redis.get(`auth:login_fail:${otherIp}:${targetEmail}`)).toBeNull();
+
+      // Per-IP rate limit on /api/auth/register (15 allowed / 300s, 16th -> 429 + Retry-After)
+      for (let i = 0; i < 15; i++) {
+        const r = await app.inject({
+          method: 'POST',
+          url: '/api/auth/register',
+          remoteAddress: '127.0.0.1',
+          headers: { 'x-forwarded-for': regSpamIp },
+          payload: { email: 'not-an-email', password: 'short', fullName: '' },
+        });
+        expect(r.statusCode).toBe(400);
+      }
+
+      const regBlockedRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': regSpamIp },
+        payload: { email: 'not-an-email', password: 'short', fullName: '' },
+      });
+      expect(regBlockedRes.statusCode).toBe(429);
+      expect(regBlockedRes.json().error.code).toBe('RATE_LIMITED');
+      expect(Number(regBlockedRes.headers['retry-after'])).toBeGreaterThan(0);
+    } finally {
+      await redis.del(...cleanupKeys);
+    }
+  });
 });

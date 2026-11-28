@@ -239,6 +239,15 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
 
     await redis.del(key, lockKey);
     expect(await redis.get(key)).toBeNull();
+
+    const rlKey = `test:rl:${randomBytes(4).toString('hex')}`;
+    const first = await redis.incrementRateLimit(rlKey, 30);
+    const second = await redis.incrementRateLimit(rlKey, 30);
+    expect(first.count).toBe(1);
+    expect(first.ttlSeconds).toBeGreaterThan(0);
+    expect(first.ttlSeconds).toBeLessThanOrEqual(30);
+    expect(second.count).toBe(2);
+    await redis.del(rlKey);
   });
 
   it('boots AppModule with DatabaseModule and RedisModule, enables PATCH/DELETE CORS preflight, and cleanly closes pools on shutdown', async () => {
