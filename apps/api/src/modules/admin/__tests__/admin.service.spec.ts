@@ -1269,4 +1269,28 @@ describe('AdminModule, 3-Layer Suspend, Quota Downgrade & Housekeeping Cron', ()
 			.where(inArray(auditLogs.id, [oldAudit.id, recentAudit.id]));
 		expect(survivingAudits.map((r) => r.id)).toEqual([recentAudit.id]);
 	});
+
+	it('rolls back users.status, jwt:bl, and IAM policy when suspendTenant fails mid-way on RustFS', async () => {
+		const plan = await createTestPlan();
+		const superAdmin = await createTestUser(plan.id, { role: 'super_admin' });
+		const tenant = await createTestUser(plan.id, {
+			status: 'active',
+			iamProvisioned: true,
+		});
+
+		vi.spyOn(rustfsAdmin, 'attachUserPolicy').mockResolvedValue(undefined);
+		vi.spyOn(rustfsAdmin, 'setIamUserStatus').mockRejectedValueOnce(
+			new StorageDomainError('STORAGE_UNAVAILABLE', 'Simulated IAM disable failure'),
+		);
+
+		await expect(
+			adminService.suspendTenant(superAdmin.id, tenant.id),
+		).rejects.toMatchObject({
+			code: 'STORAGE_UNAVAILABLE',
+		});
+
+		const dbUser = await db.query.users.findFirst({ where: eq(users.id, tenant.id) });
+		expect(dbUser?.status).toBe('active');
+		expect(await redis.get(`jwt:bl:${tenant.id}`)).toBeNull();
+	});
 });

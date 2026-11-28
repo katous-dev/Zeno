@@ -248,6 +248,45 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
     expect(first.ttlSeconds).toBeLessThanOrEqual(30);
     expect(second.count).toBe(2);
     await redis.del(rlKey);
+
+    // Verify withUserLock serialization, owner-safe release, and 409 timeout
+    const lockUserId = `user-${randomBytes(4).toString('hex')}`;
+    const timeline: string[] = [];
+    let releaseFirst!: () => void;
+    const firstEntered = new Promise<void>((res) => {
+      releaseFirst = res;
+    });
+
+    const task1 = redis.withUserLock(lockUserId, async () => {
+      timeline.push('t1-start');
+      releaseFirst();
+      await new Promise((r) => setTimeout(r, 80));
+      timeline.push('t1-end');
+      return 'one';
+    });
+
+    await firstEntered;
+    const task2 = redis.withUserLock(lockUserId, async () => {
+      timeline.push('t2-start');
+      timeline.push('t2-end');
+      return 'two';
+    });
+
+    const [r1, r2] = await Promise.all([task1, task2]);
+    expect([r1, r2]).toEqual(['one', 'two']);
+    expect(timeline).toEqual(['t1-start', 't1-end', 't2-start', 't2-end']);
+
+    // Wait timeout throws 409 CONFLICT
+    const holdKey = `lock:tenant:${lockUserId}`;
+    await redis.setEx(holdKey, 10, 'other-owner-token');
+    await expect(
+      redis.withUserLock(lockUserId, async () => 'never', { waitTimeoutMs: 120 }),
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      status: 409,
+    });
+    expect(await redis.get(holdKey)).toBe('other-owner-token');
+    await redis.del(holdKey);
   });
 
   it('boots AppModule with DatabaseModule and RedisModule, enables PATCH/DELETE CORS preflight, and cleanly closes pools on shutdown', async () => {

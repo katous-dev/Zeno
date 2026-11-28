@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../../common/errors/app.error';
 import { signAccessToken } from '../../../common/guards/jwt-auth.guard';
@@ -167,6 +167,11 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
 
     const rustfsCreated = new Set<string>();
     vi.spyOn(rustfsS3, 'createBucketWithDefaults').mockImplementation(async (bucketName) => {
+      // Verify PostgreSQL users row lock is NOT held across external RustFS HTTP calls
+      const probe = await db.execute(
+        sql`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE NOWAIT`,
+      );
+      expect(probe.rows).toHaveLength(1);
       await new Promise((resolve) => setTimeout(resolve, 60));
       rustfsCreated.add(bucketName);
     });
@@ -303,7 +308,7 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
     expect(deleteSaSpy).not.toHaveBeenCalled();
     expect(deleteBucketSpy).not.toHaveBeenCalled();
 
-    // If RustFS deleteBucket fails, deletedAt must remain null
+    // If RustFS deleteBucket fails, deletedAt must remain null AND scoped access keys must remain active
     isEmptySpy.mockResolvedValueOnce(true);
     deleteBucketSpy.mockRejectedValueOnce(
       new StorageDomainError('STORAGE_UNAVAILABLE', 'DeleteBucket network error'),
@@ -313,6 +318,9 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
     });
     const stillActiveRow = await db.query.buckets.findFirst({ where: eq(buckets.id, b1.id) });
     expect(stillActiveRow?.deletedAt).toBeNull();
+    const k1StillActive = await db.query.accessKeys.findFirst({ where: eq(accessKeys.id, k1.id) });
+    expect(k1StillActive?.status).toBe('active');
+    expect(deleteSaSpy).not.toHaveBeenCalled();
 
     // Insert a second active key k2 on b1 and run clean soft-delete
     const [k2] = await db
@@ -826,5 +834,19 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
     expect(userFinalOverTransition?.isOverQuota).toBe(true);
     expect(rustfsLiveQuotas.get(b1.rustfsBucketName)).toBe(35 * GiB);
     expect(rustfsLiveQuotas.get(b2.rustfsBucketName)).toBe(25 * GiB);
+  });
+
+  it('rejects pending (unverified) users with 403 EMAIL_NOT_VERIFIED on listBuckets and getOverview', async () => {
+    const plan = await createTestPlan();
+    const pendingUser = await createTestUser(plan.id, { status: 'pending' });
+
+    await expect(bucketsService.listBuckets(pendingUser.id)).rejects.toMatchObject({
+      code: 'EMAIL_NOT_VERIFIED',
+      status: 403,
+    });
+    await expect(bucketsService.getOverview(pendingUser.id)).rejects.toMatchObject({
+      code: 'EMAIL_NOT_VERIFIED',
+      status: 403,
+    });
   });
 });

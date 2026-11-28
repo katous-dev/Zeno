@@ -178,7 +178,10 @@ export class BucketsService {
     if (!user) {
       throw new AppError('UNAUTHORIZED', 401, 'User account not found');
     }
-    if (user.status === 'suspended') {
+    if (user.status === 'pending') {
+      throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified');
+    }
+    if (user.status !== 'active') {
       throw new AppError('ACCOUNT_SUSPENDED', 403, 'Account is suspended');
     }
     return user;
@@ -316,11 +319,16 @@ export class BucketsService {
       }
     }
 
-    let createdRustfsBucketName: string | null = null;
-    let insertedRow: BucketRow;
+    const insertedRow = await this.redis.withUserLock(userId, async () => {
+      if (idemKey) {
+        const cachedInsideLock = await this.redis.get(this.idempotencyCacheKey(userId, idemKey));
+        if (cachedInsideLock !== null) {
+          return null as unknown as BucketRow;
+        }
+      }
 
-    try {
-      insertedRow = await this.db.transaction(async (tx) => {
+      // Phase 1: Short DB FOR UPDATE validation (no RustFS calls inside transaction)
+      const { rustfsBucketName } = await this.db.transaction(async (tx) => {
         const [lockedUser] = await tx
           .select()
           .from(users)
@@ -330,7 +338,10 @@ export class BucketsService {
         if (!lockedUser) {
           throw new AppError('UNAUTHORIZED', 401, 'User account not found');
         }
-        if (lockedUser.status === 'suspended') {
+        if (lockedUser.status === 'pending') {
+          throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified');
+        }
+        if (lockedUser.status !== 'active') {
           throw new AppError('ACCOUNT_SUSPENDED', 403, 'Account is suspended');
         }
         if (lockedUser.isOverQuota) {
@@ -359,10 +370,11 @@ export class BucketsService {
           );
         }
 
-        const rustfsBucketName = `${lockedUser.bucketPrefix}${input.displayName}`;
+        const nextRustfsBucketName = `${lockedUser.bucketPrefix}${input.displayName}`;
         if (
           activeBuckets.some(
-            (b) => b.displayName === input.displayName || b.rustfsBucketName === rustfsBucketName,
+            (b) =>
+              b.displayName === input.displayName || b.rustfsBucketName === nextRustfsBucketName,
           )
         ) {
           throw new AppError(
@@ -382,49 +394,115 @@ export class BucketsService {
           );
         }
 
-        await this.rustfsS3.createBucketWithDefaults(rustfsBucketName);
-        createdRustfsBucketName = rustfsBucketName;
+        return { rustfsBucketName: nextRustfsBucketName };
+      });
 
+      // Phase 2: External RustFS provisioning outside PostgreSQL connection/transaction
+      let createdOnRustfs = false;
+      try {
+        await this.rustfsS3.createBucketWithDefaults(rustfsBucketName);
+        createdOnRustfs = true;
         await this.rustfsAdmin.setBucketHardQuota(rustfsBucketName, input.quotaBytes);
 
-        const now = new Date();
-        const [created] = await tx
-          .insert(buckets)
-          .values({
-            userId,
-            displayName: input.displayName,
-            rustfsBucketName,
-            quotaBytes: input.quotaBytes,
-            usedBytesCached: 0,
-            objectCountCached: 0,
-            usageSyncedAt: now,
-            isPublicRead: false,
-            publicAccessBlock: true,
-          })
-          .returning();
+        // Phase 3: Short DB FOR UPDATE commit
+        return await this.db.transaction(async (tx) => {
+          const [lockedUser] = await tx
+            .select()
+            .from(users)
+            .where(eq(users.id, userId))
+            .for('update');
 
-        if (!created) {
-          throw new AppError('INTERNAL_ERROR', 500, 'Failed to persist bucket record');
-        }
+          if (!lockedUser) {
+            throw new AppError('UNAUTHORIZED', 401, 'User account not found');
+          }
+          if (lockedUser.status === 'pending') {
+            throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified');
+          }
+          if (lockedUser.status !== 'active') {
+            throw new AppError('ACCOUNT_SUSPENDED', 403, 'Account is suspended');
+          }
+          if (lockedUser.isOverQuota) {
+            throw new AppError(
+              'QUOTA_EXCEEDED',
+              403,
+              'Cannot create bucket while account is over storage quota',
+            );
+          }
 
-        return created;
-      });
-    } catch (err) {
-      if (createdRustfsBucketName) {
-        try {
-          await this.rustfsS3.deleteBucket(createdRustfsBucketName);
-        } catch {
-          // Best-effort compensating rollback; preserve original error
+          const [plan] = await tx.select().from(plans).where(eq(plans.id, lockedUser.planId));
+          if (!plan) {
+            throw new AppError('NOT_FOUND', 404, 'Subscription plan not found');
+          }
+
+          const activeBuckets = await tx
+            .select()
+            .from(buckets)
+            .where(and(eq(buckets.userId, userId), isNull(buckets.deletedAt)));
+
+          if (activeBuckets.length >= plan.maxBuckets) {
+            throw new AppError(
+              'BUCKET_LIMIT_REACHED',
+              403,
+              `Maximum limit of ${plan.maxBuckets} buckets reached`,
+            );
+          }
+
+          const effectiveLimit = lockedUser.customStorageBytes ?? plan.maxStorageBytes;
+          const currentAllocated = activeBuckets.reduce((sum, b) => sum + b.quotaBytes, 0);
+          if (currentAllocated + input.quotaBytes > effectiveLimit) {
+            throw new AppError(
+              'QUOTA_EXCEEDED',
+              403,
+              'Requested bucket quota exceeds available plan storage limit',
+            );
+          }
+
+          const now = new Date();
+          const [created] = await tx
+            .insert(buckets)
+            .values({
+              userId,
+              displayName: input.displayName,
+              rustfsBucketName,
+              quotaBytes: input.quotaBytes,
+              usedBytesCached: 0,
+              objectCountCached: 0,
+              usageSyncedAt: now,
+              isPublicRead: false,
+              publicAccessBlock: true,
+            })
+            .returning();
+
+          if (!created) {
+            throw new AppError('INTERNAL_ERROR', 500, 'Failed to persist bucket record');
+          }
+
+          return created;
+        });
+      } catch (err) {
+        if (createdOnRustfs) {
+          try {
+            await this.rustfsS3.deleteBucket(rustfsBucketName);
+          } catch {
+            // Best-effort compensating rollback; preserve original error
+          }
         }
+        if (isPgUniqueViolation(err)) {
+          throw new AppError(
+            'BUCKET_ALREADY_EXISTS',
+            409,
+            `Bucket "${input.displayName}" already exists`,
+          );
+        }
+        throw err;
       }
-      if (isPgUniqueViolation(err)) {
-        throw new AppError(
-          'BUCKET_ALREADY_EXISTS',
-          409,
-          `Bucket "${input.displayName}" already exists`,
-        );
+    });
+
+    if (!insertedRow && idemKey) {
+      const cachedAfterLock = await this.redis.get(this.idempotencyCacheKey(userId, idemKey));
+      if (cachedAfterLock !== null) {
+        return JSON.parse(cachedAfterLock) as BucketDto;
       }
-      throw err;
     }
 
     const dto = toBucketDto(insertedRow);
@@ -474,93 +552,120 @@ export class BucketsService {
       throw new AppError('NOT_FOUND', 404, 'Bucket not found');
     }
 
-    const { updatedRow, previousQuotaBytes } = await this.db.transaction(async (tx) => {
-      const [lockedUser] = await tx
-        .select()
-        .from(users)
-        .where(eq(users.id, userId))
-        .for('update');
+    const { updatedRow, previousQuotaBytes } = await this.redis.withUserLock(userId, async () => {
+      // Phase 1: Short DB FOR UPDATE validation (no RustFS calls inside transaction)
+      const { rustfsBucketName, prevQuota } = await this.db.transaction(async (tx) => {
+        const [lockedUser] = await tx
+          .select()
+          .from(users)
+          .where(eq(users.id, userId))
+          .for('update');
 
-      if (!lockedUser) {
-        throw new AppError('UNAUTHORIZED', 401, 'User account not found');
-      }
-      if (lockedUser.status === 'suspended') {
-        throw new AppError('ACCOUNT_SUSPENDED', 403, 'Account is suspended');
-      }
-      if (lockedUser.isOverQuota) {
-        throw new AppError(
-          'QUOTA_EXCEEDED',
-          403,
-          'Cannot modify bucket quota while account is over storage quota',
-        );
-      }
-
-      const [bucket] = await tx
-        .select()
-        .from(buckets)
-        .where(and(eq(buckets.id, bucketId), isNull(buckets.deletedAt)));
-
-      if (!bucket) {
-        throw new AppError('NOT_FOUND', 404, 'Bucket not found');
-      }
-      if (
-        bucket.userId !== userId ||
-        !bucket.rustfsBucketName.startsWith(lockedUser.bucketPrefix)
-      ) {
-        throw new AppError('FORBIDDEN', 403, 'Access denied to this bucket');
-      }
-
-      if (input.quotaBytes < bucket.usedBytesCached) {
-        throw new AppError(
-          'QUOTA_EXCEEDED',
-          403,
-          'Bucket quota cannot be smaller than currently used storage',
-        );
-      }
-
-      const [plan] = await tx.select().from(plans).where(eq(plans.id, lockedUser.planId));
-      if (!plan) {
-        throw new AppError('NOT_FOUND', 404, 'Subscription plan not found');
-      }
-
-      const activeBuckets = await tx
-        .select()
-        .from(buckets)
-        .where(and(eq(buckets.userId, userId), isNull(buckets.deletedAt)));
-
-      const effectiveLimit = lockedUser.customStorageBytes ?? plan.maxStorageBytes;
-      const otherAllocated = activeBuckets
-        .filter((b) => b.id !== bucket.id)
-        .reduce((sum, b) => sum + b.quotaBytes, 0);
-
-      if (input.quotaBytes >= bucket.quotaBytes && otherAllocated + input.quotaBytes > effectiveLimit) {
-        throw new AppError(
-          'QUOTA_EXCEEDED',
-          403,
-          'Updated bucket quota exceeds available plan storage limit',
-        );
-      }
-
-      await this.rustfsAdmin.setBucketHardQuota(bucket.rustfsBucketName, input.quotaBytes);
-
-      try {
-        const [updated] = await tx
-          .update(buckets)
-          .set({
-            quotaBytes: input.quotaBytes,
-            updatedAt: new Date(),
-          })
-          .where(eq(buckets.id, bucket.id))
-          .returning();
-
-        if (!updated) {
-          throw new AppError('NOT_FOUND', 404, 'Bucket not found');
+        if (!lockedUser) {
+          throw new AppError('UNAUTHORIZED', 401, 'User account not found');
+        }
+        if (lockedUser.status === 'pending') {
+          throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified');
+        }
+        if (lockedUser.status !== 'active') {
+          throw new AppError('ACCOUNT_SUSPENDED', 403, 'Account is suspended');
+        }
+        if (lockedUser.isOverQuota) {
+          throw new AppError(
+            'QUOTA_EXCEEDED',
+            403,
+            'Cannot modify bucket quota while account is over storage quota',
+          );
         }
 
-        return { updatedRow: updated, previousQuotaBytes: bucket.quotaBytes };
+        const [bucket] = await tx
+          .select()
+          .from(buckets)
+          .where(and(eq(buckets.id, bucketId), isNull(buckets.deletedAt)));
+
+        if (!bucket) {
+          throw new AppError('NOT_FOUND', 404, 'Bucket not found');
+        }
+        if (
+          bucket.userId !== userId ||
+          !bucket.rustfsBucketName.startsWith(lockedUser.bucketPrefix)
+        ) {
+          throw new AppError('FORBIDDEN', 403, 'Access denied to this bucket');
+        }
+
+        if (input.quotaBytes < bucket.usedBytesCached) {
+          throw new AppError(
+            'QUOTA_EXCEEDED',
+            403,
+            'Bucket quota cannot be smaller than currently used storage',
+          );
+        }
+
+        const [plan] = await tx.select().from(plans).where(eq(plans.id, lockedUser.planId));
+        if (!plan) {
+          throw new AppError('NOT_FOUND', 404, 'Subscription plan not found');
+        }
+
+        const activeBuckets = await tx
+          .select()
+          .from(buckets)
+          .where(and(eq(buckets.userId, userId), isNull(buckets.deletedAt)));
+
+        const effectiveLimit = lockedUser.customStorageBytes ?? plan.maxStorageBytes;
+        const otherAllocated = activeBuckets
+          .filter((b) => b.id !== bucket.id)
+          .reduce((sum, b) => sum + b.quotaBytes, 0);
+
+        if (
+          input.quotaBytes >= bucket.quotaBytes &&
+          otherAllocated + input.quotaBytes > effectiveLimit
+        ) {
+          throw new AppError(
+            'QUOTA_EXCEEDED',
+            403,
+            'Updated bucket quota exceeds available plan storage limit',
+          );
+        }
+
+        return { rustfsBucketName: bucket.rustfsBucketName, prevQuota: bucket.quotaBytes };
+      });
+
+      // Phase 2: RustFS Hard Quota update outside PostgreSQL transaction
+      await this.rustfsAdmin.setBucketHardQuota(rustfsBucketName, input.quotaBytes);
+
+      // Phase 3: Short DB FOR UPDATE commit with compensating RustFS rollback on failure
+      try {
+        const updated = await this.db.transaction(async (tx) => {
+          const [lockedUser] = await tx
+            .select()
+            .from(users)
+            .where(eq(users.id, userId))
+            .for('update');
+
+          if (!lockedUser || lockedUser.status !== 'active') {
+            throw new AppError('ACCOUNT_SUSPENDED', 403, 'Account is not active');
+          }
+
+          const [row] = await tx
+            .update(buckets)
+            .set({
+              quotaBytes: input.quotaBytes,
+              updatedAt: new Date(),
+            })
+            .where(and(eq(buckets.id, bucketId), isNull(buckets.deletedAt)))
+            .returning();
+
+          if (!row) {
+            throw new AppError('NOT_FOUND', 404, 'Bucket not found');
+          }
+
+          return row;
+        });
+
+        return { updatedRow: updated, previousQuotaBytes: prevQuota };
       } catch (dbErr) {
         try {
-          await this.rustfsAdmin.setBucketHardQuota(bucket.rustfsBucketName, bucket.quotaBytes);
+          await this.rustfsAdmin.setBucketHardQuota(rustfsBucketName, prevQuota);
         } catch {
           // Best-effort restore of previous RustFS quota
         }
@@ -694,41 +799,51 @@ export class BucketsService {
     bucketId: string,
     meta?: RequestMeta,
   ): Promise<{ ok: true }> {
-    const { bucket } = await this.verifyOwnership(userId, bucketId);
+    const { bucket, activeScopedKeys } = await this.redis.withUserLock(userId, async () => {
+      const { bucket: ownedBucket } = await this.verifyOwnership(userId, bucketId);
 
-    const empty = await this.rustfsS3.isBucketEmpty(bucket.rustfsBucketName);
-    if (!empty) {
-      throw new AppError('BUCKET_NOT_EMPTY', 409, 'Bucket must be empty before deletion');
-    }
+      const empty = await this.rustfsS3.isBucketEmpty(ownedBucket.rustfsBucketName);
+      if (!empty) {
+        throw new AppError('BUCKET_NOT_EMPTY', 409, 'Bucket must be empty before deletion');
+      }
 
-    const activeScopedKeys = await this.db
-      .select()
-      .from(accessKeys)
-      .where(and(eq(accessKeys.bucketId, bucket.id), eq(accessKeys.status, 'active')));
+      // Delete bucket on RustFS BEFORE revoking access keys so failed deletion never strands keys
+      await this.rustfsS3.deleteBucket(ownedBucket.rustfsBucketName);
 
-    for (const keyRow of activeScopedKeys) {
-      await this.rustfsAdmin.deleteServiceAccount(keyRow.accessKeyId);
-      await this.db
-        .update(accessKeys)
-        .set({
-          status: 'revoked',
-          revokedAt: new Date(),
-        })
-        .where(eq(accessKeys.id, keyRow.id));
-    }
+      const scopedKeys = await this.db
+        .select()
+        .from(accessKeys)
+        .where(and(eq(accessKeys.bucketId, ownedBucket.id), eq(accessKeys.status, 'active')));
 
-    await this.rustfsS3.deleteBucket(bucket.rustfsBucketName);
+      for (const keyRow of scopedKeys) {
+        await this.rustfsAdmin.deleteServiceAccount(keyRow.accessKeyId);
+      }
 
-    const deletedAt = new Date();
-    await this.db
-      .update(buckets)
-      .set({
-        deletedAt,
-        usedBytesCached: 0,
-        objectCountCached: 0,
-        updatedAt: deletedAt,
-      })
-      .where(and(eq(buckets.id, bucket.id), isNull(buckets.deletedAt)));
+      const deletedAt = new Date();
+      await this.db.transaction(async (tx) => {
+        for (const keyRow of scopedKeys) {
+          await tx
+            .update(accessKeys)
+            .set({
+              status: 'revoked',
+              revokedAt: deletedAt,
+            })
+            .where(eq(accessKeys.id, keyRow.id));
+        }
+
+        await tx
+          .update(buckets)
+          .set({
+            deletedAt,
+            usedBytesCached: 0,
+            objectCountCached: 0,
+            updatedAt: deletedAt,
+          })
+          .where(and(eq(buckets.id, ownedBucket.id), isNull(buckets.deletedAt)));
+      });
+
+      return { bucket: ownedBucket, activeScopedKeys: scopedKeys };
+    });
 
     await this.invalidateOverviewCache(userId);
     await this.auditLogsService.record({
@@ -750,6 +865,12 @@ export class BucketsService {
   }
 
   async syncUserUsage(userId: string): Promise<void> {
+    await this.redis.withUserLock(userId, async () => {
+      await this.runSyncUserUsage(userId);
+    });
+  }
+
+  private async runSyncUserUsage(userId: string): Promise<void> {
     const initialBuckets = await this.db
       .select()
       .from(buckets)

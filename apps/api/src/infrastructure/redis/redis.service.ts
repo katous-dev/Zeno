@@ -1,10 +1,17 @@
+import { randomBytes } from 'node:crypto';
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import Redis from 'ioredis';
+import { AppError } from '../../common/errors/app.error';
 import { ENV_CONFIG, type EnvConfig } from '../../config/env';
 
 export interface RateLimitCounterResult {
   count: number;
   ttlSeconds: number;
+}
+
+export interface UserLockOptions {
+  ttlSeconds?: number;
+  waitTimeoutMs?: number;
 }
 
 const RATE_LIMIT_LUA = `
@@ -14,6 +21,13 @@ if count == 1 then
 end
 local ttl = redis.call("TTL", KEYS[1])
 return {count, ttl}
+`;
+
+const RELEASE_LOCK_LUA = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0
 `;
 
 @Injectable()
@@ -70,6 +84,42 @@ export class RedisService implements OnModuleDestroy {
       count: Number.isFinite(count) ? count : 1,
       ttlSeconds: Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : windowSeconds,
     };
+  }
+
+  async withUserLock<T>(
+    userId: string,
+    task: () => Promise<T>,
+    opts: UserLockOptions = {},
+  ): Promise<T> {
+    const ttlSeconds = Math.max(1, opts.ttlSeconds ?? 30);
+    const waitTimeoutMs = Math.max(1, opts.waitTimeoutMs ?? 15_000);
+    const lockKey = `lock:tenant:${userId}`;
+    const ownerToken = randomBytes(16).toString('hex');
+    const deadline = Date.now() + waitTimeoutMs;
+    let backoffMs = 50;
+
+    let acquired = await this.setNxEx(lockKey, ttlSeconds, ownerToken);
+    while (!acquired) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        throw new AppError(
+          'CONFLICT',
+          409,
+          'Another account storage operation is currently in progress',
+        );
+      }
+      const jitterMs = Math.floor(Math.random() * 40);
+      const waitMs = Math.min(remainingMs, backoffMs + jitterMs);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      backoffMs = Math.min(200, backoffMs * 2);
+      acquired = await this.setNxEx(lockKey, ttlSeconds, ownerToken);
+    }
+
+    try {
+      return await task();
+    } finally {
+      await this.client.eval(RELEASE_LOCK_LUA, 1, lockKey, ownerToken).catch(() => undefined);
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
