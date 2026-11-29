@@ -56,6 +56,19 @@ export default defineConfig({
 				MAIL_FROM: 'noreply@rustfs.local',
 				SMTP_HOST: '127.0.0.1',
 				SMTP_PORT: '1025',
+				CDN_PUBLIC_ENDPOINT:
+					process.env.CDN_PUBLIC_ENDPOINT ?? 'http://localhost:8080',
+				MEDIA_DERIVED_BUCKET:
+					process.env.MEDIA_DERIVED_BUCKET ?? 'zeno-media-derived',
+				MEDIA_SECRET_ENCRYPTION_KEY:
+					process.env.MEDIA_SECRET_ENCRYPTION_KEY ??
+					'dev-only-media-secret-encryption-key-32c',
+				MEDIA_CDN_HMAC_SECRET:
+					process.env.MEDIA_CDN_HMAC_SECRET ??
+					'dev-only-media-cdn-hmac-secret-32chars',
+				MEDIA_INTERNAL_WEBHOOK_SECRET:
+					process.env.MEDIA_INTERNAL_WEBHOOK_SECRET ??
+					'dev-only-media-internal-webhook-32c',
 			},
 		},
 		{
@@ -67,6 +80,7 @@ export default defineConfig({
 				PORT: '3000',
 				NEXT_PUBLIC_API_URL: 'http://localhost:4000',
 				NEXT_PUBLIC_S3_ENDPOINT: 'http://localhost:9000',
+				NEXT_PUBLIC_CDN_ENDPOINT: 'http://localhost:8080',
 			},
 		},
 	],
