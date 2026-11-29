@@ -10,6 +10,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BucketsModule } from './modules/buckets/buckets.module';
+import { MediaModule } from './modules/media/media.module';
 import { ObjectsModule } from './modules/objects/objects.module';
 
 @Controller('api/health')
@@ -34,6 +35,7 @@ export class HealthController {
 		ObjectsModule,
 		AccessKeysModule,
 		AdminModule,
+		MediaModule,
 	],
 	controllers: [HealthController],
 })
