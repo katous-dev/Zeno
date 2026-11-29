@@ -42,6 +42,10 @@ async fn main() {
                 ffmpeg_threads = cfg.ffmpeg_threads,
                 "starting zeno-media in worker mode"
             );
+            if let Err(err) = zeno_media::worker::serve(cfg).await {
+                tracing::error!(error = %err, "media-worker terminated with error");
+                std::process::exit(1);
+            }
         }
     }
 }
