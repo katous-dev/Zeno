@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
   Check,
+  Clapperboard,
   Copy,
   Eraser,
   FolderOpen,
@@ -24,6 +25,7 @@ import { useAuth } from '@/lib/auth-context';
 import { formatBytes, formatDateTime } from '@/lib/formatters';
 import { useGlobalSearch } from '@/lib/ui-context';
 import { DeleteBucketModal, PublicAccessModal } from './bucket-confirm-modals';
+import { BucketMediaSettingsDialog } from './bucket-media-settings-dialog';
 import { BucketQuotaModal } from './bucket-quota-modal';
 import { CreateBucketModal } from './create-bucket-modal';
 import { EmptyBucketModal } from './empty-bucket-modal';
@@ -77,6 +79,7 @@ export function BucketsScreen() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [quotaTarget, setQuotaTarget] = useState<BucketDto | null>(null);
+  const [mediaTarget, setMediaTarget] = useState<BucketDto | null>(null);
   const [publicTarget, setPublicTarget] = useState<BucketDto | null>(null);
   const [emptyTarget, setEmptyTarget] = useState<BucketDto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BucketDto | null>(null);
@@ -238,6 +241,17 @@ export function BucketsScreen() {
 
                           <button
                             type="button"
+                            onClick={() => setMediaTarget(bucket)}
+                            aria-label={`Media & CORS ${bucket.rustfsBucketName}`}
+                            title="Cài đặt Media & CORS"
+                            className="md-btn-outlined min-h-9 px-3 py-1.5 text-xs inline-flex items-center gap-1"
+                          >
+                            <Clapperboard className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Media &amp; CORS</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => setQuotaTarget(bucket)}
                             aria-label={`Chỉnh quota ${bucket.rustfsBucketName}`}
                             title="Điều chỉnh Hard Quota"
@@ -315,6 +329,12 @@ export function BucketsScreen() {
         bucket={quotaTarget}
         effectiveStorageLimitBytes={effectiveStorageLimitBytes}
         totalAllocatedQuotaBytes={totalAllocatedQuotaBytes}
+      />
+
+      <BucketMediaSettingsDialog
+        open={mediaTarget !== null}
+        onClose={() => setMediaTarget(null)}
+        bucket={mediaTarget}
       />
 
       <PublicAccessModal

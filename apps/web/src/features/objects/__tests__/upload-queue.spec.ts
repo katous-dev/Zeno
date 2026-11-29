@@ -427,4 +427,125 @@ describe('Task 12: UploadQueueManager (S3 Presigned PUT & Multipart Concurrency)
     expect(finalJob?.status).toBe('failed');
     expect(finalJob?.error).toMatch(/0\s*byte|rỗng/i);
   });
+
+  it('calls POST /complete-put with { key } after single-PUT S3 upload succeeds', async () => {
+    const callSequence: string[] = [];
+    const completePutCalls: Array<{
+      body: unknown;
+      auth: string | null;
+    }> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `${API_BASE_URL}/api/buckets/${BUCKET_ID}/objects/presign-put`) {
+        callSequence.push('presign-put');
+        const body = JSON.parse(String(init?.body)) as { key: string };
+        return jsonResponse(200, {
+          url: `https://s3.rustfs.example.com/u1a2b3c4-static/${body.key}?X-Amz-Signature=sig`,
+          expiresInSec: 900,
+        });
+      }
+      if (url.startsWith('https://s3.rustfs.example.com/')) {
+        callSequence.push('s3-put');
+        return new Response(null, { status: 200, headers: { ETag: '"single-etag"' } });
+      }
+      if (url === `${API_BASE_URL}/api/buckets/${BUCKET_ID}/objects/complete-put`) {
+        callSequence.push('complete-put');
+        const headers = new Headers(init?.headers);
+        completePutCalls.push({
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+          auth: headers.get('Authorization'),
+        });
+        return jsonResponse(200, {
+          ok: true,
+          key: 'videos/clip.mp4',
+          sizeBytes: 2 * MIB,
+          etag: '"single-etag"',
+          assetId: 'asset-123',
+          jobId: 'job-456',
+        });
+      }
+      return jsonResponse(404, {});
+    }) as typeof fetch;
+
+    const queue = new UploadQueueManager({ baseRetryDelayMs: 5 });
+    const [job] = queue.enqueueFiles({
+      bucketId: BUCKET_ID,
+      prefix: 'videos/',
+      files: [createSizedFile('clip.mp4', 2 * MIB, 'video/mp4')],
+    });
+
+    await queue.waitForIdle();
+
+    expect(callSequence).toEqual(['presign-put', 's3-put', 'complete-put']);
+    expect(completePutCalls).toEqual([
+      {
+        body: { key: 'videos/clip.mp4' },
+        auth: 'Bearer valid-test-jwt',
+      },
+    ]);
+    const finalJob = queue.getSnapshot().jobs.find((j) => j.id === job?.id);
+    expect(finalJob?.status).toBe('completed');
+    expect(finalJob?.progress).toBe(100);
+    expect(finalJob?.error).toBeNull();
+  });
+
+  it('completes single-PUT upload cleanly if POST /complete-put returns 500 or network error', async () => {
+    let mode: 'http-500' | 'network-error' = 'http-500';
+    let completePutAttempts = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `${API_BASE_URL}/api/buckets/${BUCKET_ID}/objects/presign-put`) {
+        const body = JSON.parse(String(init?.body)) as { key: string };
+        return jsonResponse(200, {
+          url: `https://s3.rustfs.example.com/u1a2b3c4-static/${body.key}?X-Amz-Signature=sig`,
+          expiresInSec: 900,
+        });
+      }
+      if (url.startsWith('https://s3.rustfs.example.com/')) {
+        return new Response(null, { status: 200, headers: { ETag: '"single-etag"' } });
+      }
+      if (url === `${API_BASE_URL}/api/buckets/${BUCKET_ID}/objects/complete-put`) {
+        completePutAttempts += 1;
+        if (mode === 'http-500') {
+          return jsonResponse(500, {
+            error: { code: 'INTERNAL_ERROR', message: 'Transient media hook failure' },
+          });
+        }
+        throw new TypeError('Network failure');
+      }
+      return jsonResponse(404, {});
+    }) as typeof fetch;
+
+    const completedKeys: string[] = [];
+    const queue = new UploadQueueManager({ baseRetryDelayMs: 5 });
+    const unsub = queue.onJobCompleted((completed) => completedKeys.push(completed.key));
+
+    const [job500] = queue.enqueueFiles({
+      bucketId: BUCKET_ID,
+      prefix: 'images/',
+      files: [createSizedFile('photo-500.png', 1 * MIB, 'image/png')],
+    });
+    await queue.waitForIdle();
+
+    mode = 'network-error';
+    const [jobNetwork] = queue.enqueueFiles({
+      bucketId: BUCKET_ID,
+      prefix: 'images/',
+      files: [createSizedFile('photo-net.png', 1 * MIB, 'image/png')],
+    });
+    await queue.waitForIdle();
+    unsub();
+
+    expect(completePutAttempts).toBe(2);
+    const snapshot = queue.getSnapshot();
+    const state500 = snapshot.jobs.find((j) => j.id === job500?.id);
+    const stateNet = snapshot.jobs.find((j) => j.id === jobNetwork?.id);
+    expect(state500?.status).toBe('completed');
+    expect(state500?.error).toBeNull();
+    expect(stateNet?.status).toBe('completed');
+    expect(stateNet?.error).toBeNull();
+    expect(completedKeys).toEqual(['images/photo-500.png', 'images/photo-net.png']);
+  });
 });

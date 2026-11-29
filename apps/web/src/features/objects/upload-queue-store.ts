@@ -5,6 +5,7 @@ import type {
 } from '@rustfs-cloud/shared';
 import { useSyncExternalStore } from 'react';
 import { ApiClientError, apiFetch } from '@/lib/api-client';
+import { completePutObject } from '@/lib/media-api';
 import { inferContentType, sanitizeUploadKey } from './mime-utils';
 
 export const SINGLE_PUT_MAX_BYTES = 10 * 1024 * 1024; // 10 MiB
@@ -473,6 +474,16 @@ export class UploadQueueManager {
         throw new Error(`Tải tệp lên RustFS thất bại (HTTP ${response.status})`);
       }
     });
+
+    if (entry.cancelled || signal.aborted) {
+      return;
+    }
+
+    try {
+      await completePutObject(bucketId, { key }, { signal });
+    } catch {
+      // Non-blocking: S3 PUT already succeeded; transient /complete-put errors must not fail the job
+    }
 
     if (entry.cancelled || signal.aborted) {
       return;
