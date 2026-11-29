@@ -35,13 +35,13 @@ export const bucketDisplayNameSchema: z.ZodEffects<z.ZodString> = z
 
 export const createBucketSchema = z.object({
   displayName: bucketDisplayNameSchema,
-  quotaBytes: z.number().int().positive(),
+  quotaBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 });
 
 export type CreateBucketInput = z.infer<typeof createBucketSchema>;
 
 export const updateBucketQuotaSchema = z.object({
-  quotaBytes: z.number().int().positive(),
+  quotaBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 });
 
 export type UpdateBucketQuotaInput = z.infer<typeof updateBucketQuotaSchema>;

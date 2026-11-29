@@ -76,12 +76,17 @@ export interface BucketDto {
 	usageSyncedAt: string | null;
 	isPublicRead: boolean;
 	publicAccessBlock: boolean;
+	autoTranscodeVideo?: boolean;
+	uploadCorsOrigins?: string[];
+	cdnCorsOrigins?: string[];
+	cdnEnabled?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
 
 export interface StorageOverviewDto {
 	totalUsedBytes: number;
+	totalDerivedBytes?: number;
 	totalAllocatedQuotaBytes: number;
 	totalObjectCount: number;
 	effectiveStorageLimitBytes: number;
@@ -95,6 +100,7 @@ export interface StorageOverviewDto {
 	isOverQuota: boolean;
 	s3Endpoint: string;
 	s3Region: string;
+	cdnEndpoint?: string;
 	bucketPrefix: string;
 	lastSyncedAt: string | null;
 }
@@ -155,6 +161,9 @@ export interface PlanDto {
 	maxBuckets: number;
 	maxAccessKeys: number;
 	maxFileSizeBytes: number;
+	allowVideoHls?: boolean;
+	maxVideoTranscodeBytes?: number | null;
+	maxVideoDurationSec?: number | null;
 	isActive: boolean;
 }
 
