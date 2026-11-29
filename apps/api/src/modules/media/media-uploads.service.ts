@@ -13,7 +13,7 @@ import {
 	completeMediaUploadSchema,
 	initMediaUploadSchema,
 } from '@rustfs-cloud/shared';
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { AppError } from '../../common/errors/app.error';
 import { ENV_CONFIG, type EnvConfig } from '../../config/env';
@@ -34,6 +34,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { BucketsService, type RequestMeta } from '../buckets/buckets.service';
 import { MediaKeysService } from './media-keys.service';
 import {
+	type DbExecutor,
 	type MediaAssetRow,
 	MediaLifecycleService,
 } from './media-lifecycle.service';
@@ -213,63 +214,79 @@ export class MediaUploadsService {
 		);
 	}
 
+	private async softDeleteOlderAssetsInTx(
+		tx: DbExecutor,
+		asset: Pick<MediaAssetRow, 'id' | 'bucketId' | 'objectKey' | 'createdAt'>,
+		now: Date,
+	): Promise<
+		Array<{
+			id: string;
+			derivedBucket: string;
+			derivedPrefix: string;
+		}>
+	> {
+		const priorRows = await tx
+			.select({ id: mediaAssets.id })
+			.from(mediaAssets)
+			.where(
+				and(
+					eq(mediaAssets.bucketId, asset.bucketId),
+					eq(mediaAssets.objectKey, asset.objectKey),
+					isNull(mediaAssets.deletedAt),
+					or(
+						lt(mediaAssets.createdAt, asset.createdAt),
+						and(
+							eq(mediaAssets.createdAt, asset.createdAt),
+							lt(mediaAssets.id, asset.id),
+						),
+					),
+				),
+			);
+
+		if (priorRows.length === 0) {
+			return [];
+		}
+
+		const priorIds = priorRows.map((item) => item.id);
+		await tx
+			.update(mediaJobs)
+			.set({
+				status: 'cancelled',
+				finishedAt: now,
+			})
+			.where(
+				and(
+					inArray(mediaJobs.assetId, priorIds),
+					inArray(mediaJobs.status, ['pending', 'processing']),
+				),
+			);
+
+		return tx
+			.update(mediaAssets)
+			.set({
+				supersededAt: sql`COALESCE(${mediaAssets.supersededAt}, ${now})`,
+				deletedAt: now,
+				updatedAt: now,
+			})
+			.where(
+				and(
+					inArray(mediaAssets.id, priorIds),
+					isNull(mediaAssets.deletedAt),
+				),
+			)
+			.returning({
+				id: mediaAssets.id,
+				derivedBucket: mediaAssets.derivedBucket,
+				derivedPrefix: mediaAssets.derivedPrefix,
+			});
+	}
+
 	private async cleanupSupersededNonTranscodedAssets(
-		bucketId: string,
-		objectKey: string,
-		keepAssetId: string,
+		asset: Pick<MediaAssetRow, 'id' | 'bucketId' | 'objectKey' | 'createdAt'>,
 	): Promise<void> {
-		const deletedAssets = await this.db.transaction(async (tx) => {
-			const priorRows = await tx
-				.select({ id: mediaAssets.id })
-				.from(mediaAssets)
-				.where(
-					and(
-						eq(mediaAssets.bucketId, bucketId),
-						eq(mediaAssets.objectKey, objectKey),
-						ne(mediaAssets.id, keepAssetId),
-						isNull(mediaAssets.deletedAt),
-					),
-				);
-
-			if (priorRows.length === 0) {
-				return [];
-			}
-
-			const priorIds = priorRows.map((item) => item.id);
-			const now = new Date();
-
-			await tx
-				.update(mediaJobs)
-				.set({
-					status: 'cancelled',
-					finishedAt: now,
-				})
-				.where(
-					and(
-						inArray(mediaJobs.assetId, priorIds),
-						inArray(mediaJobs.status, ['pending', 'processing']),
-					),
-				);
-
-			return tx
-				.update(mediaAssets)
-				.set({
-					supersededAt: sql`COALESCE(${mediaAssets.supersededAt}, ${now})`,
-					deletedAt: now,
-					updatedAt: now,
-				})
-				.where(
-					and(
-						inArray(mediaAssets.id, priorIds),
-						isNull(mediaAssets.deletedAt),
-					),
-				)
-				.returning({
-					id: mediaAssets.id,
-					derivedBucket: mediaAssets.derivedBucket,
-					derivedPrefix: mediaAssets.derivedPrefix,
-				});
-		});
+		const deletedAssets = await this.db.transaction(async (tx) =>
+			this.softDeleteOlderAssetsInTx(tx, asset, new Date()),
+		);
 
 		await this.deleteDerivedPrefixes(deletedAssets);
 	}
@@ -720,11 +737,7 @@ export class MediaUploadsService {
 						kind: 'video',
 					});
 					resultAsset = fallback.asset;
-					await this.cleanupSupersededNonTranscodedAssets(
-						bucket.id,
-						session.key,
-						resultAsset.id,
-					);
+					await this.cleanupSupersededNonTranscodedAssets(resultAsset);
 				} else {
 					throw err;
 				}
@@ -742,11 +755,7 @@ export class MediaUploadsService {
 				kind: isVideo ? 'video' : 'image',
 			});
 			resultAsset = created.asset;
-			await this.cleanupSupersededNonTranscodedAssets(
-				bucket.id,
-				session.key,
-				resultAsset.id,
-			);
+			await this.cleanupSupersededNonTranscodedAssets(resultAsset);
 		}
 
 		await this.bucketsService.invalidateOverviewCache(userId);
@@ -947,58 +956,11 @@ export class MediaUploadsService {
 					.where(eq(mediaAssets.id, asset.id))
 					.returning();
 
-				const priorAssets = await tx
-					.select({ id: mediaAssets.id })
-					.from(mediaAssets)
-					.where(
-						and(
-							eq(mediaAssets.bucketId, asset.bucketId),
-							eq(mediaAssets.objectKey, asset.objectKey),
-							ne(mediaAssets.id, asset.id),
-							isNull(mediaAssets.deletedAt),
-						),
-					);
-
-				let oldAssetsToDelete: Array<{
-					id: string;
-					derivedBucket: string;
-					derivedPrefix: string;
-				}> = [];
-
-				if (priorAssets.length > 0) {
-					const priorIds = priorAssets.map((item) => item.id);
-					await tx
-						.update(mediaJobs)
-						.set({
-							status: 'cancelled',
-							finishedAt: now,
-						})
-						.where(
-							and(
-								inArray(mediaJobs.assetId, priorIds),
-								inArray(mediaJobs.status, ['pending', 'processing']),
-							),
-						);
-
-					oldAssetsToDelete = await tx
-						.update(mediaAssets)
-						.set({
-							supersededAt: sql`COALESCE(${mediaAssets.supersededAt}, ${now})`,
-							deletedAt: now,
-							updatedAt: now,
-						})
-						.where(
-							and(
-								inArray(mediaAssets.id, priorIds),
-								isNull(mediaAssets.deletedAt),
-							),
-						)
-						.returning({
-							id: mediaAssets.id,
-							derivedBucket: mediaAssets.derivedBucket,
-							derivedPrefix: mediaAssets.derivedPrefix,
-						});
-				}
+				const oldAssetsToDelete = await this.softDeleteOlderAssetsInTx(
+					tx,
+					asset,
+					now,
+				);
 
 				if (lockedUser) {
 					const [plan] = await tx

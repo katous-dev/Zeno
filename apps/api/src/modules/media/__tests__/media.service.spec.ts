@@ -759,6 +759,112 @@ describe('MediaModule — Encryption, Keys, Guards, Direct Uploads, Signing & We
 				}),
 			);
 		});
+
+		it('does not cancel or soft-delete newer overwrite asset B when older processing job A completes afterward', async () => {
+			const plan = await createTestPlan({
+				maxStorageBytes: 100 * MiB,
+				maxFileSizeBytes: 50 * MiB,
+				allowVideoHls: true,
+				maxVideoTranscodeBytes: 50 * MiB,
+			});
+			const user = await createTestUser(plan.id);
+			const bucket = await createTestBucket(user, { autoTranscodeVideo: true });
+
+			vi.spyOn(rustfsS3, 'signPutObject').mockResolvedValue({
+				url: 'https://s3.test.local/put',
+				expiresInSec: 900,
+			});
+			const deletePrefixSpy = vi
+				.spyOn(rustfsS3, 'deleteObjectsByPrefix')
+				.mockResolvedValue(3);
+
+			// Upload older asset A and move jobA to processing
+			const initA = await mediaUploadsService.initUpload(user.id, bucket.id, {
+				bucketId: bucket.id,
+				key: 'videos/race.mp4',
+				declaredSize: 2 * MiB,
+				contentType: 'video/mp4',
+				transcodeVideo: true,
+			});
+			vi.spyOn(rustfsS3, 'headObject').mockResolvedValue({
+				sizeBytes: 2 * MiB,
+				etag: 'etag-a',
+				contentType: 'video/mp4',
+			});
+			const completeA = await mediaUploadsService.completeUpload(
+				user.id,
+				bucket.id,
+				initA.assetId,
+				{},
+			);
+			const jobAId = completeA.jobId ?? '';
+			await db
+				.update(mediaJobs)
+				.set({ status: 'processing', startedAt: new Date() })
+				.where(eq(mediaJobs.id, jobAId));
+
+			// Upload newer overwrite B for the same (bucketId, objectKey) while jobA is processing
+			const initB = await mediaUploadsService.initUpload(user.id, bucket.id, {
+				bucketId: bucket.id,
+				key: 'videos/race.mp4',
+				declaredSize: 3 * MiB,
+				contentType: 'video/mp4',
+				transcodeVideo: true,
+			});
+			vi.spyOn(rustfsS3, 'headObject').mockResolvedValue({
+				sizeBytes: 3 * MiB,
+				etag: 'etag-b',
+				contentType: 'video/mp4',
+			});
+			const completeB = await mediaUploadsService.completeUpload(
+				user.id,
+				bucket.id,
+				initB.assetId,
+				{},
+			);
+			const jobBId = completeB.jobId ?? '';
+
+			// Older jobA finishes AFTER B was created
+			await mediaUploadsService.completeWorkerJob(jobAId, {
+				status: 'completed',
+				derivedBytes: 4 * MiB,
+				hlsRenditions: ['360p'] as unknown as string[],
+			});
+
+			const [assetBAfterA] = await db
+				.select()
+				.from(mediaAssets)
+				.where(eq(mediaAssets.id, completeB.asset.id));
+			const [jobBAfterA] = await db
+				.select()
+				.from(mediaJobs)
+				.where(eq(mediaJobs.id, jobBId));
+
+			expect(assetBAfterA?.deletedAt).toBeNull();
+			expect(assetBAfterA?.supersededAt).toBeNull();
+			expect(jobBAfterA?.status).toBe('pending');
+			expect(deletePrefixSpy).not.toHaveBeenCalledWith(
+				env.MEDIA_DERIVED_BUCKET,
+				completeB.asset.derivedPrefix,
+			);
+
+			// Now newer jobB completes -> older asset A is soft-deleted and cleaned up
+			await mediaUploadsService.completeWorkerJob(jobBId, {
+				status: 'completed',
+				derivedBytes: 5 * MiB,
+				hlsRenditions: ['720p'] as unknown as string[],
+			});
+
+			const [assetAAfterB] = await db
+				.select()
+				.from(mediaAssets)
+				.where(eq(mediaAssets.id, completeA.asset.id));
+			expect(assetAAfterB?.deletedAt).not.toBeNull();
+			expect(deletePrefixSpy).toHaveBeenCalledWith(
+				env.MEDIA_DERIVED_BUCKET,
+				completeA.asset.derivedPrefix,
+			);
+		});
 	});
 
 	describe('MediaSigningService', () => {
