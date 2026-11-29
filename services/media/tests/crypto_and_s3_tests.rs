@@ -651,3 +651,57 @@ async fn s3_client_signs_path_style_requests_and_executes_object_ops() {
 
     server_handle.abort();
 }
+
+#[tokio::test]
+async fn delete_prefix_returns_s3_error_on_partial_delete_result_errors() {
+    let responder: MockResponder = Arc::new(|req| match (req.method.as_str(), req.target.as_str()) {
+        ("GET", target) if target.starts_with("/media-bucket?list-type=2") => {
+            let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult>
+  <IsTruncated>false</IsTruncated>
+  <Contents><Key>derived/b/master.m3u8</Key></Contents>
+  <Contents><Key>derived/b/seg_0001.ts</Key></Contents>
+</ListBucketResult>"#;
+            (
+                200,
+                vec![("Content-Type".to_string(), "application/xml".to_string())],
+                xml.as_bytes().to_vec(),
+            )
+        }
+        ("POST", "/media-bucket?delete=") | ("POST", "/media-bucket?delete") => {
+            let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<DeleteResult>
+  <Error>
+    <Key>derived/b/seg_0001.ts</Key>
+    <Code>AccessDenied</Code>
+    <Message>Denied</Message>
+  </Error>
+</DeleteResult>"#;
+            (
+                200,
+                vec![("Content-Type".to_string(), "application/xml".to_string())],
+                xml.as_bytes().to_vec(),
+            )
+        }
+        _ => (404, vec![], vec![]),
+    });
+
+    let (endpoint, _recorded, server_handle) = start_mock_s3_server(responder).await;
+    let client = test_s3_client(endpoint);
+
+    let err = client
+        .delete_prefix("media-bucket", "derived/b/")
+        .await
+        .expect_err("expected S3 error on <DeleteResult><Error>");
+    match err {
+        MediaError::S3 { status, message } => {
+            assert_eq!(status, Some(200));
+            assert!(message.contains("derived/b/seg_0001.ts"), "msg={message}");
+            assert!(message.contains("AccessDenied"), "msg={message}");
+            assert!(message.contains("Denied"), "msg={message}");
+        }
+        other => panic!("expected MediaError::S3, got {other:?}"),
+    }
+
+    server_handle.abort();
+}

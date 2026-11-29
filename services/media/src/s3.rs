@@ -394,8 +394,34 @@ impl S3Client {
             )
             .await?;
 
+        let status = resp.status().as_u16();
         if !resp.status().is_success() {
             return Err(map_s3_http_error(resp).await);
+        }
+
+        let xml_bytes = resp.bytes().await?;
+        if !xml_bytes.trim_ascii().is_empty() {
+            let errors = parse_delete_objects_errors_xml(&xml_bytes)?;
+            if !errors.is_empty() {
+                let summary = errors
+                    .iter()
+                    .take(5)
+                    .map(|e| format!("{} ({}: {})", e.key, e.code, e.message))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let extra = if errors.len() > 5 {
+                    format!(" (+{} more)", errors.len() - 5)
+                } else {
+                    String::new()
+                };
+                return Err(MediaError::S3 {
+                    status: Some(status),
+                    message: format!(
+                        "S3 DeleteObjects reported {} error(s): {summary}{extra}",
+                        errors.len()
+                    ),
+                });
+            }
         }
         Ok(())
     }
@@ -645,6 +671,80 @@ fn parse_list_objects_v2_xml(xml: &[u8]) -> Result<ListObjectsPage, MediaError> 
         is_truncated,
         next_continuation_token,
     })
+}
+
+struct DeleteObjectError {
+    key: String,
+    code: String,
+    message: String,
+}
+
+fn parse_delete_objects_errors_xml(xml: &[u8]) -> Result<Vec<DeleteObjectError>, MediaError> {
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+
+    let mut buf = Vec::new();
+    let mut path: Vec<String> = Vec::new();
+    let mut current_text = String::new();
+    let mut errors = Vec::new();
+    let mut current_error: Option<DeleteObjectError> = None;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+                if path.last().map(String::as_str) == Some("DeleteResult") && tag == "Error" {
+                    current_error = Some(DeleteObjectError {
+                        key: String::new(),
+                        code: String::new(),
+                        message: String::new(),
+                    });
+                }
+                path.push(tag);
+                current_text.clear();
+            }
+            Ok(Event::Text(e)) => {
+                let unescaped = e.unescape().map_err(|err| MediaError::S3 {
+                    status: None,
+                    message: format!("failed to decode S3 DeleteResult XML text: {err}"),
+                })?;
+                current_text.push_str(&unescaped);
+            }
+            Ok(Event::End(_)) => {
+                match path.as_slice() {
+                    [.., parent, leaf] if parent == "Error" => {
+                        if let Some(err) = current_error.as_mut() {
+                            match leaf.as_str() {
+                                "Key" => err.key = current_text.clone(),
+                                "Code" => err.code = current_text.trim().to_string(),
+                                "Message" => err.message = current_text.trim().to_string(),
+                                _ => {}
+                            }
+                        }
+                    }
+                    [.., parent, leaf] if parent == "DeleteResult" && leaf == "Error" => {
+                        if let Some(err) = current_error.take() {
+                            errors.push(err);
+                        }
+                    }
+                    _ => {}
+                }
+                path.pop();
+                current_text.clear();
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                return Err(MediaError::S3 {
+                    status: None,
+                    message: format!("invalid S3 DeleteResult XML: {e}"),
+                });
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    Ok(errors)
 }
 
 fn build_delete_objects_xml(keys: &[String]) -> Result<Vec<u8>, MediaError> {
