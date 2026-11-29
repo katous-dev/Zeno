@@ -31,6 +31,10 @@ async fn main() {
     match cfg.mode {
         RunMode::Gateway => {
             tracing::info!(port = cfg.port, "starting zeno-media in gateway mode");
+            if let Err(err) = zeno_media::gateway::serve(cfg).await {
+                tracing::error!(error = %err, "media-gateway terminated with error");
+                std::process::exit(1);
+            }
         }
         RunMode::Worker => {
             tracing::info!(
