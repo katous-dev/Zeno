@@ -19,6 +19,7 @@ import {
   type StorageOverviewDto,
   createBucketSchema,
   emptyBucketSchema,
+  updateBucketMediaSettingsSchema,
   updateBucketPublicAccessSchema,
   updateBucketQuotaSchema,
 } from '@rustfs-cloud/shared';
@@ -85,6 +86,20 @@ export class BucketsController {
   ): Promise<BucketDto> {
     const input = updateBucketPublicAccessSchema.parse(body);
     return this.bucketsService.updateBucketPublicAccess(user.userId, bucketId, input, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'] ?? null,
+    });
+  }
+
+  @Patch(':bucketId/media-settings')
+  async updateMediaSettings(
+    @CurrentUser() user: AuthUser,
+    @Param('bucketId') bucketId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ): Promise<BucketDto> {
+    const input = updateBucketMediaSettingsSchema.parse(body);
+    return this.bucketsService.updateBucketMediaSettings(user.userId, bucketId, input, {
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'] ?? null,
     });

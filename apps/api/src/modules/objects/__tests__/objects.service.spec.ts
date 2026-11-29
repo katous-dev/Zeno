@@ -23,6 +23,8 @@ import {
 	accessKeys,
 	auditLogs,
 	buckets,
+	mediaAssets,
+	mediaJobs,
 	plans,
 	users,
 } from '../../../infrastructure/database/schema';
@@ -59,6 +61,9 @@ describe('ObjectsModule, Virtual Folders & Multipart Last-Part Size Enforcement'
 		maxBuckets?: number;
 		maxAccessKeys?: number;
 		maxFileSizeBytes?: number;
+		allowVideoHls?: boolean;
+		maxVideoTranscodeBytes?: number | null;
+		maxVideoDurationSec?: number | null;
 	}) {
 		const suffix = randomBytes(4).toString('hex');
 		const [plan] = await db
@@ -70,6 +75,9 @@ describe('ObjectsModule, Virtual Folders & Multipart Last-Part Size Enforcement'
 				maxBuckets: overrides?.maxBuckets ?? 5,
 				maxAccessKeys: overrides?.maxAccessKeys ?? 5,
 				maxFileSizeBytes: overrides?.maxFileSizeBytes ?? 50 * MiB,
+				allowVideoHls: overrides?.allowVideoHls ?? false,
+				maxVideoTranscodeBytes: overrides?.maxVideoTranscodeBytes ?? null,
+				maxVideoDurationSec: overrides?.maxVideoDurationSec ?? null,
 				isActive: true,
 			})
 			.returning();
@@ -898,4 +906,330 @@ describe('ObjectsModule, Virtual Folders & Multipart Last-Part Size Enforcement'
 			await unsafeFetch.arrayBuffer();
 		}
 	}, 30_000);
+
+	it('handles complete-put (requiring key) and completeMultipart auto-transcode HLS triggering when autoTranscodeVideo = true', async () => {
+		const plan = await createTestPlan({
+			maxStorageBytes: 100 * MiB,
+			maxFileSizeBytes: 50 * MiB,
+			allowVideoHls: true,
+			maxVideoTranscodeBytes: 50 * MiB,
+		});
+		const user = await createTestUser(plan.id);
+		const bucket = await insertDbBucketRow(user, 'auto-hls-bkt', 80 * MiB);
+		await db
+			.update(buckets)
+			.set({ autoTranscodeVideo: true })
+			.where(eq(buckets.id, bucket.id));
+
+		const headers = makeBearerHeader(user);
+
+		// 1. complete-put rejects missing key even though completeMediaUploadSchema has optional key
+		const missingKeyRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${bucket.id}/objects/complete-put`,
+			headers,
+			payload: {},
+		});
+		expect(missingKeyRes.statusCode).toBe(400);
+		expect(missingKeyRes.json().error.code).toBe('VALIDATION_ERROR');
+
+		// 2. Non-video object on complete-put does NOT enqueue video_hls job
+		const headSpy = vi.spyOn(rustfsS3, 'headObject').mockResolvedValueOnce({
+			sizeBytes: 12_000,
+			etag: 'etag-img-1',
+			contentType: 'image/png',
+		});
+		const lpushSpy = vi.spyOn(redis, 'lpushAndTrim').mockResolvedValue(undefined);
+
+		const pngRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${bucket.id}/objects/complete-put`,
+			headers,
+			payload: { key: 'images/logo.png' },
+		});
+		expect(pngRes.statusCode).toBe(200);
+		expect(pngRes.json()).toMatchObject({
+			ok: true,
+			key: 'images/logo.png',
+			assetId: null,
+			jobId: null,
+		});
+		expect(lpushSpy).not.toHaveBeenCalled();
+
+		// 3. Video object on complete-put enqueues media_assets + media_jobs and notifies Redis
+		headSpy.mockResolvedValueOnce({
+			sizeBytes: 5 * MiB,
+			etag: 'etag-vid-1',
+			contentType: 'video/mp4',
+		});
+
+		const videoPutRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${bucket.id}/objects/complete-put`,
+			headers,
+			payload: { key: 'videos/intro.mp4' },
+		});
+		expect(videoPutRes.statusCode).toBe(200);
+		const putBody = videoPutRes.json<{
+			ok: boolean;
+			key: string;
+			assetId: string | null;
+			jobId: string | null;
+		}>();
+		expect(putBody.ok).toBe(true);
+		expect(putBody.key).toBe('videos/intro.mp4');
+		expect(putBody.assetId).toBeTruthy();
+		expect(putBody.jobId).toBeTruthy();
+		expect(lpushSpy).toHaveBeenCalledWith('media:jobs:notify', putBody.jobId);
+
+		const assetRow = await db.query.mediaAssets.findFirst({
+			where: eq(mediaAssets.id, putBody.assetId as string),
+		});
+		expect(assetRow).toMatchObject({
+			bucketId: bucket.id,
+			objectKey: 'videos/intro.mp4',
+			kind: 'video',
+			sourceSizeBytes: 5 * MiB,
+			sourceEtag: 'etag-vid-1',
+			hlsStatus: 'pending',
+		});
+
+		const jobRow = await db.query.mediaJobs.findFirst({
+			where: eq(mediaJobs.id, putBody.jobId as string),
+		});
+		expect(jobRow).toMatchObject({
+			assetId: putBody.assetId,
+			bucketId: bucket.id,
+			jobType: 'video_hls',
+			status: 'pending',
+		});
+
+		// 4. Multipart upload completion with autoTranscodeVideo = true triggers media_jobs
+		vi.spyOn(rustfsS3, 'initMultipart').mockResolvedValue({ uploadId: 'mpu-hls-1' });
+		vi.spyOn(rustfsS3, 'completeMultipart').mockResolvedValue({ etag: '"mpu-etag-1"' });
+		createdRedisKeys.push('mpu:mpu-hls-1');
+
+		const initRes = await objectsService.initMultipart(user.id, bucket.id, {
+			key: 'videos/large.mov',
+			contentType: 'video/quicktime',
+			declaredSize: 10 * MiB,
+		});
+
+		lpushSpy.mockClear();
+		const mpuCompleteRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${bucket.id}/objects/multipart/complete`,
+			headers,
+			payload: {
+				uploadId: initRes.uploadId,
+				parts: [
+					{ partNumber: 1, etag: '"p1"' },
+					{ partNumber: 2, etag: '"p2"' },
+				],
+			},
+		});
+		expect(mpuCompleteRes.statusCode).toBe(200);
+		expect(lpushSpy).toHaveBeenCalledTimes(1);
+		const [notifyKey, mpuJobId] = lpushSpy.mock.calls[0] ?? [];
+		expect(notifyKey).toBe('media:jobs:notify');
+		const mpuJob = await db.query.mediaJobs.findFirst({
+			where: eq(mediaJobs.id, mpuJobId as string),
+		});
+		expect(mpuJob).toMatchObject({
+			bucketId: bucket.id,
+			jobType: 'video_hls',
+			status: 'pending',
+		});
+	});
+
+	it('enforces plan allowVideoHls, maxVideoTranscodeBytes, and headroom on triggerManualTranscode, and cleans up derived assets on deleteObjects', async () => {
+		// 1. Plan with allowVideoHls = false -> 403 FORBIDDEN
+		const freePlan = await createTestPlan({
+			maxStorageBytes: 100 * MiB,
+			allowVideoHls: false,
+		});
+		const freeUser = await createTestUser(freePlan.id);
+		const freeBucket = await insertDbBucketRow(freeUser, 'free-hls-bkt', 50 * MiB);
+
+		vi.spyOn(rustfsS3, 'headObject').mockResolvedValue({
+			sizeBytes: 4 * MiB,
+			etag: 'etag-free',
+			contentType: 'video/mp4',
+		});
+
+		const forbiddenRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${freeBucket.id}/objects/transcode`,
+			headers: makeBearerHeader(freeUser),
+			payload: { key: 'videos/sample.mp4' },
+		});
+		expect(forbiddenRes.statusCode).toBe(403);
+		expect(forbiddenRes.json().error.code).toBe('FORBIDDEN');
+
+		// 2. Plan with allowVideoHls = true, maxVideoTranscodeBytes = 10 MiB, maxStorageBytes = 30 MiB
+		const proPlan = await createTestPlan({
+			maxStorageBytes: 30 * MiB,
+			maxFileSizeBytes: 50 * MiB,
+			allowVideoHls: true,
+			maxVideoTranscodeBytes: 10 * MiB,
+		});
+		const proUser = await createTestUser(proPlan.id);
+		const proBucket = await insertDbBucketRow(proUser, 'pro-hls-bkt', 30 * MiB);
+		const proHeaders = makeBearerHeader(proUser);
+
+		// File > maxVideoTranscodeBytes -> 413 FILE_TOO_LARGE
+		vi.spyOn(rustfsS3, 'headObject').mockResolvedValueOnce({
+			sizeBytes: 12 * MiB,
+			etag: 'etag-too-big',
+			contentType: 'video/mp4',
+		});
+		const tooBigRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${proBucket.id}/objects/transcode`,
+			headers: proHeaders,
+			payload: { key: 'videos/too-big.mp4' },
+		});
+		expect(tooBigRes.statusCode).toBe(413);
+		expect(tooBigRes.json().error.code).toBe('FILE_TOO_LARGE');
+
+		// Insufficient headroom: used (22 MiB) + Math.ceil(8 MiB * 1.2 = 9.6 MiB) = 31.6 MiB > 30 MiB -> 403 QUOTA_EXCEEDED
+		await db
+			.update(buckets)
+			.set({ usedBytesCached: 22 * MiB })
+			.where(eq(buckets.id, proBucket.id));
+		vi.spyOn(rustfsS3, 'headObject').mockResolvedValueOnce({
+			sizeBytes: 8 * MiB,
+			etag: 'etag-no-headroom',
+			contentType: 'video/mp4',
+		});
+		const noHeadroomRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${proBucket.id}/objects/transcode`,
+			headers: proHeaders,
+			payload: { key: 'videos/tight.mp4' },
+		});
+		expect(noHeadroomRes.statusCode).toBe(403);
+		expect(noHeadroomRes.json().error.code).toBe('QUOTA_EXCEEDED');
+
+		// Reduce usedBytesCached to 10 MiB -> 10 + 9.6 = 19.6 <= 30 MiB -> succeeds (200)
+		await db
+			.update(buckets)
+			.set({ usedBytesCached: 10 * MiB })
+			.where(eq(buckets.id, proBucket.id));
+		vi.spyOn(rustfsS3, 'headObject').mockResolvedValueOnce({
+			sizeBytes: 8 * MiB,
+			etag: 'etag-ok-1',
+			contentType: 'video/mp4',
+		});
+		const lpushSpy = vi.spyOn(redis, 'lpushAndTrim').mockResolvedValue(undefined);
+
+		const okRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${proBucket.id}/objects/transcode`,
+			headers: proHeaders,
+			payload: { key: 'videos/clip.mp4' },
+		});
+		expect(okRes.statusCode).toBe(200);
+		const firstTrigger = okRes.json<{ ok: boolean; assetId: string; jobId: string }>();
+		expect(firstTrigger.ok).toBe(true);
+		expect(lpushSpy).toHaveBeenCalledWith('media:jobs:notify', firstTrigger.jobId);
+
+		// Simulate first asset became ready, then overwrite/re-transcode same key -> new assetId minted, old marked supersededAt (deletedAt stays null!)
+		await db
+			.update(mediaAssets)
+			.set({ hlsStatus: 'ready', derivedBytes: 4 * MiB })
+			.where(eq(mediaAssets.id, firstTrigger.assetId));
+		await db
+			.update(mediaJobs)
+			.set({ status: 'completed', finishedAt: new Date() })
+			.where(eq(mediaJobs.id, firstTrigger.jobId));
+
+		vi.spyOn(rustfsS3, 'headObject').mockResolvedValueOnce({
+			sizeBytes: 8 * MiB,
+			etag: 'etag-ok-2',
+			contentType: 'video/mp4',
+		});
+		const secondRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${proBucket.id}/objects/transcode`,
+			headers: proHeaders,
+			payload: { key: 'videos/clip.mp4' },
+		});
+		expect(secondRes.statusCode).toBe(200);
+		const secondTrigger = secondRes.json<{ ok: boolean; assetId: string; jobId: string }>();
+		expect(secondTrigger.assetId).not.toBe(firstTrigger.assetId);
+
+		const firstAssetAfter = await db.query.mediaAssets.findFirst({
+			where: eq(mediaAssets.id, firstTrigger.assetId),
+		});
+		expect(firstAssetAfter?.supersededAt).toBeInstanceOf(Date);
+		expect(firstAssetAfter?.deletedAt).toBeNull();
+
+		// Unrelated asset in another folder must NOT be deleted when deleting 'videos/'
+		const [keepAsset] = await db
+			.insert(mediaAssets)
+			.values({
+				userId: proUser.id,
+				bucketId: proBucket.id,
+				objectKey: 'other/keep.mp4',
+				kind: 'video',
+				sourceSizeBytes: 1024,
+				derivedBucket: env.MEDIA_DERIVED_BUCKET,
+				derivedPrefix: `${proUser.id}/${proBucket.id}/keep-asset/`,
+				derivedBytes: 1024,
+				hlsStatus: 'ready',
+			})
+			.returning();
+
+		if (!keepAsset) {
+			throw new Error('Failed to insert keepAsset');
+		}
+
+		// 3. deleteObjects (by folderPrefix) soft-deletes matching mediaAssets, cancels pending jobs, and deletes derived prefix
+		vi.spyOn(rustfsS3, 'deleteByKeysOrPrefix').mockResolvedValue({ deletedCount: 1 });
+		const deletePrefixSpy = vi.spyOn(rustfsS3, 'deleteObjectsByPrefix').mockResolvedValue(2);
+
+		const delRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${proBucket.id}/objects/delete`,
+			headers: proHeaders,
+			payload: { folderPrefix: 'videos/' },
+		});
+		expect(delRes.statusCode).toBe(200);
+
+		const secondAssetAfterDel = await db.query.mediaAssets.findFirst({
+			where: eq(mediaAssets.id, secondTrigger.assetId),
+		});
+		const secondJobAfterDel = await db.query.mediaJobs.findFirst({
+			where: eq(mediaJobs.id, secondTrigger.jobId),
+		});
+		const keepAssetAfterDel = await db.query.mediaAssets.findFirst({
+			where: eq(mediaAssets.id, keepAsset.id),
+		});
+		expect(secondAssetAfterDel?.deletedAt).toBeInstanceOf(Date);
+		expect(secondJobAfterDel?.status).toBe('cancelled');
+		expect(keepAssetAfterDel?.deletedAt).toBeNull();
+		expect(deletePrefixSpy).toHaveBeenCalledWith(
+			env.MEDIA_DERIVED_BUCKET,
+			`${proUser.id}/${proBucket.id}/${secondTrigger.assetId}/`,
+		);
+
+		// Also delete by explicit keys -> cleans up keepAsset
+		deletePrefixSpy.mockClear();
+		const delByKeysRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${proBucket.id}/objects/delete`,
+			headers: proHeaders,
+			payload: { keys: ['other/keep.mp4'] },
+		});
+		expect(delByKeysRes.statusCode).toBe(200);
+		const keepAssetFinal = await db.query.mediaAssets.findFirst({
+			where: eq(mediaAssets.id, keepAsset.id),
+		});
+		expect(keepAssetFinal?.deletedAt).toBeInstanceOf(Date);
+		expect(deletePrefixSpy).toHaveBeenCalledWith(
+			env.MEDIA_DERIVED_BUCKET,
+			`${proUser.id}/${proBucket.id}/keep-asset/`,
+		);
+	});
 });

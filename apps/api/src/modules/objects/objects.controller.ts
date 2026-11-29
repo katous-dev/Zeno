@@ -17,6 +17,7 @@ import {
 	type PresignUrlResponseDto,
 	type SignPartResponseDto,
 	abortMultipartSchema,
+	completeMediaUploadSchema,
 	completeMultipartSchema,
 	createFolderSchema,
 	deleteObjectsSchema,
@@ -25,6 +26,7 @@ import {
 	presignGetSchema,
 	presignPutSchema,
 	signPartSchema,
+	triggerTranscodeSchema,
 } from '@rustfs-cloud/shared';
 import type { FastifyRequest } from 'fastify';
 import { CurrentUser, JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -148,5 +150,47 @@ export class ObjectsController {
 	): Promise<{ ok: true }> {
 		const input = abortMultipartSchema.parse(body);
 		return this.objectsService.abortMultipart(user.userId, bucketId, input);
+	}
+
+	@Post('complete-put')
+	@HttpCode(200)
+	async completePut(
+		@CurrentUser() user: AuthUser,
+		@Param('bucketId') bucketId: string,
+		@Body() body: unknown,
+		@Req() req: FastifyRequest,
+	): Promise<{
+		ok: true;
+		key: string;
+		sizeBytes: number;
+		etag: string | null;
+		assetId: string | null;
+		jobId: string | null;
+	}> {
+		const input = completeMediaUploadSchema.parse(body);
+		return this.objectsService.completePut(user.userId, bucketId, input, {
+			ipAddress: req.ip,
+			userAgent: req.headers['user-agent'] ?? null,
+		});
+	}
+
+	@Post('transcode')
+	@HttpCode(200)
+	async triggerManualTranscode(
+		@CurrentUser() user: AuthUser,
+		@Param('bucketId') bucketId: string,
+		@Body() body: unknown,
+		@Req() req: FastifyRequest,
+	): Promise<{ ok: true; assetId: string; jobId: string | null }> {
+		const input = triggerTranscodeSchema.parse(body);
+		return this.objectsService.triggerManualTranscode(
+			user.userId,
+			bucketId,
+			input,
+			{
+				ipAddress: req.ip,
+				userAgent: req.headers['user-agent'] ?? null,
+			},
+		);
 	}
 }

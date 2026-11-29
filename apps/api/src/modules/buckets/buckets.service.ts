@@ -5,10 +5,12 @@ import {
   type EmptyBucketInput,
   type PaginatedResponse,
   type StorageOverviewDto,
+  type UpdateBucketMediaSettingsInput,
   type UpdateBucketPublicAccessInput,
   type UpdateBucketQuotaInput,
   createBucketSchema,
   emptyBucketSchema,
+  updateBucketMediaSettingsSchema,
   updateBucketPublicAccessSchema,
   updateBucketQuotaSchema,
 } from '@rustfs-cloud/shared';
@@ -21,6 +23,7 @@ import { RedisService } from '../../infrastructure/redis/redis.service';
 import { RustfsAdminService } from '../../infrastructure/rustfs/rustfs-admin.client';
 import { RustfsS3Service } from '../../infrastructure/rustfs/rustfs-s3.client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { MediaLifecycleService } from '../media/media-lifecycle.service';
 
 export const BUCKET_IDEMPOTENCY_TTL_SECONDS = 300;
 export const USAGE_SYNC_RATE_LIMIT_TTL_SECONDS = 60;
@@ -66,6 +69,10 @@ function toBucketDto(row: BucketRow): BucketDto {
     usageSyncedAt: row.usageSyncedAt ? row.usageSyncedAt.toISOString() : null,
     isPublicRead: row.isPublicRead,
     publicAccessBlock: row.publicAccessBlock,
+    autoTranscodeVideo: row.autoTranscodeVideo,
+    uploadCorsOrigins: row.uploadCorsOrigins,
+    cdnCorsOrigins: row.cdnCorsOrigins,
+    cdnEnabled: row.cdnEnabled,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -152,6 +159,7 @@ export class BucketsService {
     @Inject(RustfsS3Service) private readonly rustfsS3: RustfsS3Service,
     @Inject(RustfsAdminService) private readonly rustfsAdmin: RustfsAdminService,
     @Inject(AuditLogsService) private readonly auditLogsService: AuditLogsService,
+    @Inject(MediaLifecycleService) private readonly mediaLifecycle: MediaLifecycleService,
     @Inject(ENV_CONFIG) private readonly env: EnvConfig,
   ) {}
 
@@ -235,7 +243,7 @@ export class BucketsService {
       return JSON.parse(cached) as StorageOverviewDto;
     }
 
-    const [plan, activeBuckets, [keyCountRow]] = await Promise.all([
+    const [plan, activeBuckets, [keyCountRow], totalDerivedBytes] = await Promise.all([
       this.db.query.plans.findFirst({ where: eq(plans.id, user.planId) }),
       this.db
         .select()
@@ -245,6 +253,7 @@ export class BucketsService {
         .select({ total: count() })
         .from(accessKeys)
         .where(and(eq(accessKeys.userId, userId), eq(accessKeys.status, 'active'))),
+      this.mediaLifecycle.getTenantDerivedBytes(this.db, userId),
     ]);
 
     if (!plan) {
@@ -270,6 +279,7 @@ export class BucketsService {
 
     const overview: StorageOverviewDto = {
       totalUsedBytes,
+      totalDerivedBytes,
       totalAllocatedQuotaBytes,
       totalObjectCount,
       effectiveStorageLimitBytes: user.customStorageBytes ?? plan.maxStorageBytes,
@@ -283,6 +293,7 @@ export class BucketsService {
       isOverQuota: user.isOverQuota,
       s3Endpoint: this.env.RUSTFS_PUBLIC_ENDPOINT,
       s3Region: this.env.RUSTFS_REGION,
+      cdnEndpoint: this.env.CDN_PUBLIC_ENDPOINT,
       bucketPrefix: user.bucketPrefix,
       lastSyncedAt: latestSyncMs !== null ? new Date(latestSyncMs).toISOString() : null,
     };
@@ -727,6 +738,7 @@ export class BucketsService {
     });
 
     await this.invalidateOverviewCache(userId);
+    await this.redis.invalidateBucketMediaMetaCache(updated.rustfsBucketName);
     await this.auditLogsService.record({
       actorUserId: userId,
       targetUserId: userId,
@@ -736,6 +748,148 @@ export class BucketsService {
       metadata: {
         rustfsBucketName: updated.rustfsBucketName,
         isPublicRead: updated.isPublicRead,
+      },
+      ipAddress: meta?.ipAddress ?? undefined,
+      userAgent: meta?.userAgent ?? undefined,
+    });
+
+    return toBucketDto(updated);
+  }
+
+  async updateBucketMediaSettings(
+    userId: string,
+    bucketId: string,
+    rawInput: UpdateBucketMediaSettingsInput,
+    meta?: RequestMeta,
+  ): Promise<BucketDto> {
+    const parsed = updateBucketMediaSettingsSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new AppError('VALIDATION_ERROR', 400, 'Validation failed', {
+        issues: parsed.error.issues,
+      });
+    }
+    const input = parsed.data;
+
+    if (!UUID_REGEX.test(bucketId)) {
+      throw new AppError('NOT_FOUND', 404, 'Bucket not found');
+    }
+
+    const nextUploadCorsOrigins =
+      input.uploadCorsOrigins !== undefined
+        ? Array.from(new Set(input.uploadCorsOrigins))
+        : undefined;
+    const nextCdnCorsOrigins =
+      input.cdnCorsOrigins !== undefined ? Array.from(new Set(input.cdnCorsOrigins)) : undefined;
+
+    const updated = await this.redis.withUserLock(userId, async () => {
+      // Phase 1: Short DB FOR UPDATE ownership & status check (no RustFS calls inside transaction)
+      const { rustfsBucketName, previousUploadCorsOrigins } = await this.db.transaction(
+        async (tx) => {
+          const [lockedUser] = await tx
+            .select()
+            .from(users)
+            .where(eq(users.id, userId))
+            .for('update');
+
+          if (!lockedUser) {
+            throw new AppError('UNAUTHORIZED', 401, 'User account not found');
+          }
+          if (lockedUser.status === 'pending') {
+            throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified');
+          }
+          if (lockedUser.status !== 'active') {
+            throw new AppError('ACCOUNT_SUSPENDED', 403, 'Account is suspended');
+          }
+
+          const [bucket] = await tx
+            .select()
+            .from(buckets)
+            .where(and(eq(buckets.id, bucketId), isNull(buckets.deletedAt)));
+
+          if (!bucket) {
+            throw new AppError('NOT_FOUND', 404, 'Bucket not found');
+          }
+          if (
+            bucket.userId !== userId ||
+            !bucket.rustfsBucketName.startsWith(lockedUser.bucketPrefix)
+          ) {
+            throw new AppError('FORBIDDEN', 403, 'Access denied to this bucket');
+          }
+
+          return {
+            rustfsBucketName: bucket.rustfsBucketName,
+            previousUploadCorsOrigins: bucket.uploadCorsOrigins,
+          };
+        },
+      );
+
+      // Phase 2: External RustFS PutBucketCors outside PostgreSQL transaction
+      const shouldSyncCors = nextUploadCorsOrigins !== undefined;
+      if (shouldSyncCors) {
+        await this.rustfsS3.syncBucketCors(rustfsBucketName, nextUploadCorsOrigins);
+      }
+
+      // Phase 3: Short DB FOR UPDATE commit with compensating RustFS CORS rollback on failure
+      try {
+        return await this.db.transaction(async (tx) => {
+          const [lockedUser] = await tx
+            .select()
+            .from(users)
+            .where(eq(users.id, userId))
+            .for('update');
+
+          if (!lockedUser || lockedUser.status !== 'active') {
+            throw new AppError('ACCOUNT_SUSPENDED', 403, 'Account is not active');
+          }
+
+          const [row] = await tx
+            .update(buckets)
+            .set({
+              ...(input.autoTranscodeVideo !== undefined
+                ? { autoTranscodeVideo: input.autoTranscodeVideo }
+                : {}),
+              ...(nextUploadCorsOrigins !== undefined
+                ? { uploadCorsOrigins: nextUploadCorsOrigins }
+                : {}),
+              ...(nextCdnCorsOrigins !== undefined ? { cdnCorsOrigins: nextCdnCorsOrigins } : {}),
+              ...(input.cdnEnabled !== undefined ? { cdnEnabled: input.cdnEnabled } : {}),
+              updatedAt: new Date(),
+            })
+            .where(and(eq(buckets.id, bucketId), isNull(buckets.deletedAt)))
+            .returning();
+
+          if (!row) {
+            throw new AppError('NOT_FOUND', 404, 'Bucket not found');
+          }
+
+          return row;
+        });
+      } catch (dbErr) {
+        if (shouldSyncCors) {
+          try {
+            await this.rustfsS3.syncBucketCors(rustfsBucketName, previousUploadCorsOrigins);
+          } catch {
+            // Best-effort restore of previous RustFS CORS configuration
+          }
+        }
+        throw dbErr;
+      }
+    });
+
+    await this.invalidateOverviewCache(userId);
+    await this.redis.invalidateBucketMediaMetaCache(updated.rustfsBucketName);
+    await this.auditLogsService.record({
+      actorUserId: userId,
+      targetUserId: userId,
+      action: 'bucket.media_settings_update',
+      resourceType: 'bucket',
+      resourceId: updated.id,
+      metadata: {
+        rustfsBucketName: updated.rustfsBucketName,
+        autoTranscodeVideo: updated.autoTranscodeVideo,
+        uploadCorsOrigins: updated.uploadCorsOrigins,
+        cdnCorsOrigins: updated.cdnCorsOrigins,
+        cdnEnabled: updated.cdnEnabled,
       },
       ipAddress: meta?.ipAddress ?? undefined,
       userAgent: meta?.userAgent ?? undefined,
@@ -780,6 +934,8 @@ export class BucketsService {
           updatedAt: now,
         })
         .where(eq(buckets.id, ownedBucket.id));
+
+      await this.mediaLifecycle.cleanupDerivedAssetsForBucket(ownedBucket.id);
 
       return ownedBucket;
     });
@@ -849,10 +1005,13 @@ export class BucketsService {
           .where(and(eq(buckets.id, ownedBucket.id), isNull(buckets.deletedAt)));
       });
 
+      await this.mediaLifecycle.cleanupDerivedAssetsForBucket(ownedBucket.id);
+
       return { bucket: ownedBucket, activeScopedKeys: scopedKeys };
     });
 
     await this.invalidateOverviewCache(userId);
+    await this.redis.invalidateBucketMediaMetaCache(bucket.rustfsBucketName);
     await this.auditLogsService.record({
       actorUserId: userId,
       targetUserId: userId,
@@ -947,7 +1106,10 @@ export class BucketsService {
           .where(eq(buckets.id, b.id));
       }
 
-      if (lockedUser.isOverQuota && totalUsed <= effectiveLimit) {
+      const derivedBytes = await this.mediaLifecycle.getTenantDerivedBytes(tx, userId);
+      const totalUsedWithDerived = totalUsed + derivedBytes;
+
+      if (lockedUser.isOverQuota && totalUsedWithDerived <= effectiveLimit) {
         const targets: Array<{ rustfsBucketName: string; quotaBytes: number }> = [];
 
         if (totalQuota > effectiveLimit) {
@@ -981,7 +1143,7 @@ export class BucketsService {
         };
       }
 
-      if (!lockedUser.isOverQuota && totalUsed > effectiveLimit) {
+      if (!lockedUser.isOverQuota && totalUsedWithDerived > effectiveLimit) {
         return {
           nextIsOverQuota: true as boolean | null,
           syncTargets: bucketsWithFreshUsage.map((item) => ({
@@ -1025,12 +1187,14 @@ export class BucketsService {
           .where(and(eq(buckets.userId, userId), isNull(buckets.deletedAt)));
 
         const currentTotalUsed = activeBuckets.reduce((sum, b) => sum + b.usedBytesCached, 0);
+        const currentDerivedBytes = await this.mediaLifecycle.getTenantDerivedBytes(tx, userId);
+        const currentTotalUsedWithDerived = currentTotalUsed + currentDerivedBytes;
         const currentTotalQuota = activeBuckets.reduce((sum, b) => sum + b.quotaBytes, 0);
 
         if (
           nextIsOverQuota === false &&
           lockedUser.isOverQuota &&
-          currentTotalUsed <= effectiveLimit &&
+          currentTotalUsedWithDerived <= effectiveLimit &&
           currentTotalQuota <= effectiveLimit
         ) {
           await tx
@@ -1046,7 +1210,7 @@ export class BucketsService {
         if (
           nextIsOverQuota === true &&
           !lockedUser.isOverQuota &&
-          currentTotalUsed > effectiveLimit
+          currentTotalUsedWithDerived > effectiveLimit
         ) {
           await tx
             .update(users)

@@ -16,6 +16,8 @@ import {
   accessKeys,
   auditLogs,
   buckets,
+  mediaAssets,
+  mediaJobs,
   plans,
   users,
 } from '../../../infrastructure/database/schema';
@@ -876,5 +878,306 @@ describe('BucketsModule, FOR UPDATE Quota Lock, Soft Delete Key Revocation & Usa
 
     expect(firstDto.id).toBe(secondDto.id);
     expect(firstDto.rustfsBucketName).toBe(secondDto.rustfsBucketName);
+  });
+
+  it('includes derivedBytes in syncUserUsage isOverQuota enforcement and populates media fields on BucketDto & getOverview', async () => {
+    const plan = await createTestPlan({ maxStorageBytes: 10 * GiB, maxBuckets: 5 });
+    const user = await createTestUser(plan.id, { isOverQuota: false });
+
+    const [b1] = await db
+      .insert(buckets)
+      .values({
+        userId: user.id,
+        displayName: 'derived-quota-bkt',
+        rustfsBucketName: `${user.bucketPrefix}derived-quota-bkt`,
+        quotaBytes: 8 * GiB,
+        usedBytesCached: 6 * GiB,
+        objectCountCached: 10,
+      })
+      .returning();
+    if (!b1) {
+      throw new Error('Failed to insert bucket');
+    }
+
+    const activeAssetUuid = '00000000-0000-4000-8000-000000000101';
+    const deletedAssetUuid = '00000000-0000-4000-8000-000000000102';
+
+    await db.insert(mediaAssets).values([
+      {
+        id: activeAssetUuid,
+        userId: user.id,
+        bucketId: b1.id,
+        objectKey: 'videos/demo.mp4',
+        kind: 'video',
+        sourceSizeBytes: 2 * GiB,
+        derivedBucket: env.MEDIA_DERIVED_BUCKET,
+        derivedPrefix: `${user.id}/${b1.id}/${activeAssetUuid}/`,
+        derivedBytes: 5 * GiB,
+        hlsStatus: 'ready',
+      },
+      {
+        id: deletedAssetUuid,
+        userId: user.id,
+        bucketId: b1.id,
+        objectKey: 'videos/old.mp4',
+        kind: 'video',
+        sourceSizeBytes: 1 * GiB,
+        derivedBucket: env.MEDIA_DERIVED_BUCKET,
+        derivedPrefix: `${user.id}/${b1.id}/${deletedAssetUuid}/`,
+        derivedBytes: 3 * GiB,
+        hlsStatus: 'ready',
+        deletedAt: new Date(),
+      },
+    ]);
+
+    const listRes = await bucketsService.listBuckets(user.id);
+    expect(listRes.data[0]).toMatchObject({
+      id: b1.id,
+      autoTranscodeVideo: false,
+      uploadCorsOrigins: [],
+      cdnCorsOrigins: ['*'],
+      cdnEnabled: true,
+    });
+
+    const overview = await bucketsService.getOverview(user.id);
+    expect(overview.totalDerivedBytes).toBe(5 * GiB);
+    expect(overview.cdnEndpoint).toBe(env.CDN_PUBLIC_ENDPOINT);
+
+    // Source usage (6 GiB) <= limit (10 GiB), but 6 GiB + 5 GiB derived = 11 GiB > 10 GiB -> flips isOverQuota = true
+    vi.spyOn(rustfsAdmin, 'getBucketUsage').mockResolvedValue({
+      usedBytes: 6 * GiB,
+      objectCount: 10,
+    });
+    const hardQuotaSpy = vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockResolvedValue(undefined);
+
+    await bucketsService.syncUserUsage(user.id);
+
+    const userAfterOver = await db.query.users.findFirst({ where: eq(users.id, user.id) });
+    expect(userAfterOver?.isOverQuota).toBe(true);
+    expect(hardQuotaSpy).toHaveBeenCalledWith(b1.rustfsBucketName, 6 * GiB);
+
+    // Subsequent sync while source (6 GiB) <= 10 GiB but 6 GiB + 5 GiB > 10 GiB MUST keep isOverQuota = true
+    hardQuotaSpy.mockClear();
+    await bucketsService.syncUserUsage(user.id);
+    const userStillOver = await db.query.users.findFirst({ where: eq(users.id, user.id) });
+    expect(userStillOver?.isOverQuota).toBe(true);
+    expect(hardQuotaSpy).not.toHaveBeenCalled();
+
+    // Soft-delete the active derived asset -> total (6 GiB + 0) <= 10 GiB -> clears isOverQuota = false
+    await db
+      .update(mediaAssets)
+      .set({ deletedAt: new Date() })
+      .where(eq(mediaAssets.id, activeAssetUuid));
+
+    await bucketsService.syncUserUsage(user.id);
+    const userRecovered = await db.query.users.findFirst({ where: eq(users.id, user.id) });
+    expect(userRecovered?.isOverQuota).toBe(false);
+    expect(hardQuotaSpy).toHaveBeenCalledWith(b1.rustfsBucketName, 8 * GiB);
+  });
+
+  it('updates bucket media-settings via PATCH, syncs APP_URL + uploadCorsOrigins to RustFS, rejects invalid origins, and invalidates media meta cache', async () => {
+    const plan = await createTestPlan({ maxStorageBytes: 20 * GiB });
+    const user = await createTestUser(plan.id);
+    const token = signAccessToken(
+      {
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+        bucketPrefix: user.bucketPrefix,
+      },
+      env.JWT_ACCESS_SECRET,
+    );
+
+    vi.spyOn(rustfsS3, 'createBucketWithDefaults').mockResolvedValue(undefined);
+    vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockResolvedValue(undefined);
+
+    const bucket = await bucketsService.createBucket(user.id, {
+      displayName: 'cors-media-bkt',
+      quotaBytes: 4 * GiB,
+    });
+
+    // Reject wildcard '*' or invalid origins in uploadCorsOrigins with 400
+    for (const badOrigin of ['*', 'http://', 'javascript:alert(1)', 'https://app.example.com/path']) {
+      const badRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/buckets/${bucket.id}/media-settings`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { uploadCorsOrigins: [badOrigin] },
+      });
+      expect(badRes.statusCode).toBe(400);
+      expect(badRes.json().error.code).toBe('VALIDATION_ERROR');
+    }
+
+    // Prime media metadata cache & overview cache
+    const metaCacheKey = `media:meta:bucket:${bucket.rustfsBucketName}`;
+    createdRedisKeys.push(metaCacheKey);
+    await redis.setBucketMediaMetaCache(bucket.rustfsBucketName, JSON.stringify({ stale: true }), 30);
+    await redis.setEx(`usage:overview:${user.id}`, 45, JSON.stringify({ stale: true }));
+
+    const syncCorsSpy = vi.spyOn(rustfsS3, 'syncBucketCors').mockResolvedValue(undefined);
+
+    const okRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/buckets/${bucket.id}/media-settings`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        autoTranscodeVideo: true,
+        uploadCorsOrigins: ['https://shop.example.com'],
+        cdnCorsOrigins: ['https://cdn-consumer.example.com'],
+        cdnEnabled: false,
+      },
+    });
+
+    expect(okRes.statusCode).toBe(200);
+    expect(okRes.json()).toMatchObject({
+      id: bucket.id,
+      autoTranscodeVideo: true,
+      uploadCorsOrigins: ['https://shop.example.com'],
+      cdnCorsOrigins: ['https://cdn-consumer.example.com'],
+      cdnEnabled: false,
+    });
+    expect(syncCorsSpy).toHaveBeenCalledWith(bucket.rustfsBucketName, ['https://shop.example.com']);
+    expect(await redis.get(metaCacheKey)).toBeNull();
+    expect(await redis.get(`usage:overview:${user.id}`)).toBeNull();
+
+    const mediaSettingsAudit = await db.query.auditLogs.findFirst({
+      where: and(eq(auditLogs.resourceId, bucket.id), eq(auditLogs.action, 'bucket.media_settings_update')),
+    });
+    expect(mediaSettingsAudit).toBeTruthy();
+
+    // Compensating CORS rollback if Phase 3 DB update fails after RustFS PutBucketCors
+    syncCorsSpy.mockClear();
+    const txSpy = vi.spyOn(db, 'transaction').mockImplementationOnce(async (fn) => fn(db as never));
+    txSpy.mockRejectedValueOnce(new Error('Simulated DB commit failure'));
+    await expect(
+      bucketsService.updateBucketMediaSettings(user.id, bucket.id, {
+        uploadCorsOrigins: ['https://rollback-test.example.com'],
+      }),
+    ).rejects.toThrow('Simulated DB commit failure');
+    expect(syncCorsSpy).toHaveBeenNthCalledWith(1, bucket.rustfsBucketName, [
+      'https://rollback-test.example.com',
+    ]);
+    expect(syncCorsSpy).toHaveBeenNthCalledWith(2, bucket.rustfsBucketName, [
+      'https://shop.example.com',
+    ]);
+    txSpy.mockRestore();
+
+    // updatePublicAccess also invalidates media metadata cache
+    await redis.setBucketMediaMetaCache(bucket.rustfsBucketName, JSON.stringify({ stale: true }), 30);
+    vi.spyOn(rustfsS3, 'setPublicReadPolicy').mockResolvedValue(undefined);
+    await bucketsService.updateBucketPublicAccess(user.id, bucket.id, { isPublicRead: true });
+    expect(await redis.get(metaCacheKey)).toBeNull();
+  });
+
+  it('cleans up derived assets, pending/processing media_jobs, and RustFS derived prefixes on emptyBucket and deleteBucket', async () => {
+    const plan = await createTestPlan({ maxStorageBytes: 20 * GiB });
+    const user = await createTestUser(plan.id);
+
+    vi.spyOn(rustfsS3, 'createBucketWithDefaults').mockResolvedValue(undefined);
+    vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockResolvedValue(undefined);
+    vi.spyOn(rustfsS3, 'emptyBucketAll').mockResolvedValue(undefined);
+    vi.spyOn(rustfsS3, 'isBucketEmpty').mockResolvedValue(true);
+    vi.spyOn(rustfsS3, 'deleteBucket').mockResolvedValue(undefined);
+    const deletePrefixSpy = vi.spyOn(rustfsS3, 'deleteObjectsByPrefix').mockResolvedValue(3);
+
+    const bEmpty = await bucketsService.createBucket(user.id, {
+      displayName: 'cleanup-empty-bkt',
+      quotaBytes: 2 * GiB,
+    });
+    const bDelete = await bucketsService.createBucket(user.id, {
+      displayName: 'cleanup-delete-bkt',
+      quotaBytes: 2 * GiB,
+    });
+
+    const [assetEmpty] = await db
+      .insert(mediaAssets)
+      .values({
+        userId: user.id,
+        bucketId: bEmpty.id,
+        objectKey: 'videos/a.mp4',
+        kind: 'video',
+        sourceSizeBytes: 1024,
+        derivedBucket: env.MEDIA_DERIVED_BUCKET,
+        derivedPrefix: `${user.id}/${bEmpty.id}/asset-empty/`,
+        derivedBytes: 2048,
+        hlsStatus: 'processing',
+      })
+      .returning();
+    const [assetDelete] = await db
+      .insert(mediaAssets)
+      .values({
+        userId: user.id,
+        bucketId: bDelete.id,
+        objectKey: 'videos/b.mp4',
+        kind: 'video',
+        sourceSizeBytes: 1024,
+        derivedBucket: env.MEDIA_DERIVED_BUCKET,
+        derivedPrefix: `${user.id}/${bDelete.id}/asset-delete/`,
+        derivedBytes: 4096,
+        hlsStatus: 'pending',
+      })
+      .returning();
+
+    if (!assetEmpty || !assetDelete) {
+      throw new Error('Failed to seed media assets');
+    }
+
+    const [jobEmpty] = await db
+      .insert(mediaJobs)
+      .values({
+        assetId: assetEmpty.id,
+        userId: user.id,
+        bucketId: bEmpty.id,
+        jobType: 'video_hls',
+        status: 'processing',
+      })
+      .returning();
+    const [jobDelete] = await db
+      .insert(mediaJobs)
+      .values({
+        assetId: assetDelete.id,
+        userId: user.id,
+        bucketId: bDelete.id,
+        jobType: 'video_hls',
+        status: 'pending',
+      })
+      .returning();
+
+    if (!jobEmpty || !jobDelete) {
+      throw new Error('Failed to seed media jobs');
+    }
+
+    await bucketsService.emptyBucket(user.id, bEmpty.id, {
+      confirmName: bEmpty.rustfsBucketName,
+    });
+
+    const assetEmptyAfter = await db.query.mediaAssets.findFirst({
+      where: eq(mediaAssets.id, assetEmpty.id),
+    });
+    const jobEmptyAfter = await db.query.mediaJobs.findFirst({
+      where: eq(mediaJobs.id, jobEmpty.id),
+    });
+    expect(assetEmptyAfter?.deletedAt).toBeInstanceOf(Date);
+    expect(jobEmptyAfter?.status).toBe('cancelled');
+    expect(deletePrefixSpy).toHaveBeenCalledWith(
+      env.MEDIA_DERIVED_BUCKET,
+      `${user.id}/${bEmpty.id}/asset-empty/`,
+    );
+
+    deletePrefixSpy.mockClear();
+    await bucketsService.deleteBucket(user.id, bDelete.id);
+
+    const assetDeleteAfter = await db.query.mediaAssets.findFirst({
+      where: eq(mediaAssets.id, assetDelete.id),
+    });
+    const jobDeleteAfter = await db.query.mediaJobs.findFirst({
+      where: eq(mediaJobs.id, jobDelete.id),
+    });
+    expect(assetDeleteAfter?.deletedAt).toBeInstanceOf(Date);
+    expect(jobDeleteAfter?.status).toBe('cancelled');
+    expect(deletePrefixSpy).toHaveBeenCalledWith(
+      env.MEDIA_DERIVED_BUCKET,
+      `${user.id}/${bDelete.id}/asset-delete/`,
+    );
   });
 });
