@@ -30,6 +30,10 @@ end
 return 0
 `;
 
+function bucketMediaMetaCacheKey(bucketName: string): string {
+  return `media:meta:bucket:${bucketName}`;
+}
+
 @Injectable()
 export class RedisService implements OnModuleDestroy {
   private readonly client: Redis;
@@ -71,6 +75,32 @@ export class RedisService implements OnModuleDestroy {
 
   async ping(): Promise<string> {
     return this.client.ping();
+  }
+
+  async lpushAndTrim(listKey: string, value: string, maxLen = 1000): Promise<void> {
+    const safeMaxLen = Math.max(1, Math.floor(maxLen));
+    const pipeline = this.client.pipeline();
+    pipeline.lpush(listKey, value);
+    pipeline.ltrim(listKey, 0, safeMaxLen - 1);
+    const results = await pipeline.exec();
+    for (const [err] of results ?? []) {
+      if (err) {
+        throw err;
+      }
+    }
+  }
+
+  async setBucketMediaMetaCache(
+    bucketName: string,
+    payload: string,
+    ttlSeconds = 30,
+  ): Promise<void> {
+    const safeTtlSeconds = Math.max(1, Math.floor(ttlSeconds));
+    await this.setEx(bucketMediaMetaCacheKey(bucketName), safeTtlSeconds, payload);
+  }
+
+  async invalidateBucketMediaMetaCache(bucketName: string): Promise<void> {
+    await this.del(bucketMediaMetaCacheKey(bucketName));
   }
 
   async incrementRateLimit(key: string, windowSeconds: number): Promise<RateLimitCounterResult> {

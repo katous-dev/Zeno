@@ -7,6 +7,8 @@ import {
   DeleteBucketPolicyCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadBucketCommand,
+  HeadObjectCommand,
   ListMultipartUploadsCommand,
   ListObjectsV2Command,
   PutBucketCorsCommand,
@@ -19,7 +21,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
-import { folderPrefixSchema, objectKeySchema } from '@rustfs-cloud/shared';
+import { folderPrefixSchema, objectKeySchema, uploadCorsOriginSchema } from '@rustfs-cloud/shared';
 import { ENV_CONFIG, type EnvConfig } from '../../config/env';
 import {
   buildContentDispositionAttachment,
@@ -70,18 +72,53 @@ export interface CompleteMultipartParams {
   parts: Array<{ partNumber: number; etag: string }>;
 }
 
+export interface HeadObjectResult {
+  sizeBytes: number;
+  etag: string | null;
+  contentType: string | null;
+}
+
 const DEFAULT_PRESIGN_EXPIRES_SEC = 900;
 const DEFAULT_UPLOAD_PART_EXPIRES_SEC = 3600;
 const S3_DELETE_BATCH_LIMIT = 1000;
+
+const STRICT_PUBLIC_ACCESS_BLOCK = {
+  BlockPublicAcls: true,
+  IgnorePublicAcls: true,
+  BlockPublicPolicy: true,
+  RestrictPublicBuckets: true,
+} as const;
+
+const ABORT_INCOMPLETE_MPU_LIFECYCLE_RULES = [
+  {
+    ID: 'abort-incomplete-mpu-1d',
+    Status: 'Enabled' as const,
+    Filter: { Prefix: '' },
+    AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
+  },
+];
+
+function buildDefaultCorsRules(allowedOrigins: string[]) {
+  return [
+    {
+      AllowedOrigins: allowedOrigins,
+      AllowedMethods: ['GET', 'PUT', 'HEAD'],
+      AllowedHeaders: ['*'],
+      ExposeHeaders: ['ETag'],
+    },
+  ];
+}
 
 @Injectable()
 export class RustfsS3Service implements OnModuleDestroy {
   private readonly internalClient: S3Client;
   private readonly publicSignerClient: S3Client;
   private readonly appUrl: string;
+  private readonly mediaDerivedBucket: string;
 
   constructor(@Inject(ENV_CONFIG) env: EnvConfig) {
     this.appUrl = env.APP_URL;
+    this.mediaDerivedBucket = env.MEDIA_DERIVED_BUCKET;
 
     const sharedCredentials = {
       accessKeyId: env.RUSTFS_ACCESS_KEY,
@@ -108,6 +145,26 @@ export class RustfsS3Service implements OnModuleDestroy {
     });
   }
 
+  private async applyStrictPublicAccessBlock(bucketName: string): Promise<void> {
+    await this.internalClient.send(
+      new PutPublicAccessBlockCommand({
+        Bucket: bucketName,
+        PublicAccessBlockConfiguration: { ...STRICT_PUBLIC_ACCESS_BLOCK },
+      }),
+    );
+  }
+
+  private async applyDefaultLifecycle(bucketName: string): Promise<void> {
+    await this.internalClient.send(
+      new PutBucketLifecycleConfigurationCommand({
+        Bucket: bucketName,
+        LifecycleConfiguration: {
+          Rules: ABORT_INCOMPLETE_MPU_LIFECYCLE_RULES,
+        },
+      }),
+    );
+  }
+
   async createBucketWithDefaults(bucketName: string): Promise<void> {
     try {
       await this.internalClient.send(new CreateBucketCommand({ Bucket: bucketName }));
@@ -116,49 +173,18 @@ export class RustfsS3Service implements OnModuleDestroy {
     }
 
     try {
-      await this.internalClient.send(
-        new PutPublicAccessBlockCommand({
-          Bucket: bucketName,
-          PublicAccessBlockConfiguration: {
-            BlockPublicAcls: true,
-            IgnorePublicAcls: true,
-            BlockPublicPolicy: true,
-            RestrictPublicBuckets: true,
-          },
-        }),
-      );
+      await this.applyStrictPublicAccessBlock(bucketName);
 
       await this.internalClient.send(
         new PutBucketCorsCommand({
           Bucket: bucketName,
           CORSConfiguration: {
-            CORSRules: [
-              {
-                AllowedOrigins: [this.appUrl],
-                AllowedMethods: ['GET', 'PUT', 'HEAD'],
-                AllowedHeaders: ['*'],
-                ExposeHeaders: ['ETag'],
-              },
-            ],
+            CORSRules: buildDefaultCorsRules([this.appUrl]),
           },
         }),
       );
 
-      await this.internalClient.send(
-        new PutBucketLifecycleConfigurationCommand({
-          Bucket: bucketName,
-          LifecycleConfiguration: {
-            Rules: [
-              {
-                ID: 'abort-incomplete-mpu-1d',
-                Status: 'Enabled',
-                Filter: { Prefix: '' },
-                AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
-              },
-            ],
-          },
-        }),
-      );
+      await this.applyDefaultLifecycle(bucketName);
     } catch (configErr) {
       try {
         await this.internalClient.send(new DeleteBucketCommand({ Bucket: bucketName }));
@@ -169,6 +195,64 @@ export class RustfsS3Service implements OnModuleDestroy {
         configErr,
         `Failed to apply mandatory defaults to bucket "${bucketName}"`,
       );
+    }
+  }
+
+  async ensureDerivedBucketExists(): Promise<void> {
+    const bucketName = this.mediaDerivedBucket;
+    try {
+      await this.internalClient.send(new HeadBucketCommand({ Bucket: bucketName }));
+      return;
+    } catch (headErr) {
+      const mapped = mapStorageError(
+        headErr,
+        `Failed to inspect derived bucket "${bucketName}"`,
+      );
+      if (mapped.code !== 'OBJECT_NOT_FOUND') {
+        throw mapped;
+      }
+    }
+
+    try {
+      await this.internalClient.send(new CreateBucketCommand({ Bucket: bucketName }));
+    } catch (createErr) {
+      throw mapStorageError(createErr, `Failed to create derived bucket "${bucketName}"`);
+    }
+
+    try {
+      await this.applyStrictPublicAccessBlock(bucketName);
+      await this.applyDefaultLifecycle(bucketName);
+    } catch (configErr) {
+      try {
+        await this.internalClient.send(new DeleteBucketCommand({ Bucket: bucketName }));
+      } catch {
+        // Best-effort compensating rollback; preserve original configuration error
+      }
+      throw mapStorageError(
+        configErr,
+        `Failed to apply mandatory defaults to derived bucket "${bucketName}"`,
+      );
+    }
+  }
+
+  async syncBucketCors(bucketName: string, uploadCorsOrigins: string[]): Promise<void> {
+    const validatedOrigins = uploadCorsOrigins.map((origin) =>
+      uploadCorsOriginSchema.parse(origin),
+    );
+    const appOrigin = new URL(this.appUrl).origin;
+    const allowedOrigins = Array.from(new Set([appOrigin, ...validatedOrigins]));
+
+    try {
+      await this.internalClient.send(
+        new PutBucketCorsCommand({
+          Bucket: bucketName,
+          CORSConfiguration: {
+            CORSRules: buildDefaultCorsRules(allowedOrigins),
+          },
+        }),
+      );
+    } catch (err) {
+      throw mapStorageError(err, `Failed to sync CORS configuration for bucket "${bucketName}"`);
     }
   }
 
@@ -230,32 +314,46 @@ export class RustfsS3Service implements OnModuleDestroy {
     }
   }
 
+  private async deleteListedObjectsLoop(
+    bucketName: string,
+    prefix: string | undefined,
+    fallbackMessage: string,
+  ): Promise<number> {
+    let deletedCount = 0;
+    let continuationToken: string | undefined;
+
+    do {
+      const listed = await this.internalClient.send(
+        new ListObjectsV2Command({
+          Bucket: bucketName,
+          ...(prefix !== undefined ? { Prefix: prefix } : {}),
+          MaxKeys: S3_DELETE_BATCH_LIMIT,
+          ContinuationToken: continuationToken,
+        }),
+      );
+
+      const batchKeys = (listed.Contents ?? [])
+        .map((item) => item.Key)
+        .filter((key): key is string => typeof key === 'string' && key.length > 0);
+
+      if (batchKeys.length > 0) {
+        await this.sendDeleteObjectsBatch(bucketName, batchKeys, fallbackMessage);
+        deletedCount += batchKeys.length;
+      }
+
+      continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+    } while (continuationToken);
+
+    return deletedCount;
+  }
+
   async emptyBucketAll(bucketName: string): Promise<void> {
     try {
-      let continuationToken: string | undefined;
-      do {
-        const listed = await this.internalClient.send(
-          new ListObjectsV2Command({
-            Bucket: bucketName,
-            MaxKeys: S3_DELETE_BATCH_LIMIT,
-            ContinuationToken: continuationToken,
-          }),
-        );
-
-        const keys = (listed.Contents ?? [])
-          .map((item) => item.Key)
-          .filter((key): key is string => typeof key === 'string' && key.length > 0);
-
-        if (keys.length > 0) {
-          await this.sendDeleteObjectsBatch(
-            bucketName,
-            keys,
-            `Failed to empty bucket "${bucketName}"`,
-          );
-        }
-
-        continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
-      } while (continuationToken);
+      await this.deleteListedObjectsLoop(
+        bucketName,
+        undefined,
+        `Failed to empty bucket "${bucketName}"`,
+      );
 
       let keyMarker: string | undefined;
       let uploadIdMarker: string | undefined;
@@ -327,19 +425,31 @@ export class RustfsS3Service implements OnModuleDestroy {
         }
       }
 
-      await this.internalClient.send(
-        new PutPublicAccessBlockCommand({
-          Bucket: bucketName,
-          PublicAccessBlockConfiguration: {
-            BlockPublicAcls: true,
-            IgnorePublicAcls: true,
-            BlockPublicPolicy: true,
-            RestrictPublicBuckets: true,
-          },
-        }),
-      );
+      await this.applyStrictPublicAccessBlock(bucketName);
     } catch (err) {
       throw mapStorageError(err, `Failed to update public access policy on "${bucketName}"`);
+    }
+  }
+
+  async headObject(bucketName: string, key: string): Promise<HeadObjectResult> {
+    const safeKey = objectKeySchema.parse(key);
+
+    try {
+      const res = await this.internalClient.send(
+        new HeadObjectCommand({
+          Bucket: bucketName,
+          Key: safeKey,
+        }),
+      );
+
+      const normalizedEtag = res.ETag?.replace(/^"+|"+$/g, '');
+      return {
+        sizeBytes: res.ContentLength ?? 0,
+        etag: normalizedEtag && normalizedEtag.length > 0 ? normalizedEtag : null,
+        contentType: res.ContentType ?? null,
+      };
+    } catch (err) {
+      throw mapStorageError(err, `Failed to head object "${safeKey}" in bucket "${bucketName}"`);
     }
   }
 
@@ -431,32 +541,11 @@ export class RustfsS3Service implements OnModuleDestroy {
       }
 
       if (normalizedPrefix) {
-        let continuationToken: string | undefined;
-        do {
-          const listed = await this.internalClient.send(
-            new ListObjectsV2Command({
-              Bucket: bucketName,
-              Prefix: normalizedPrefix,
-              MaxKeys: S3_DELETE_BATCH_LIMIT,
-              ContinuationToken: continuationToken,
-            }),
-          );
-
-          const batchKeys = (listed.Contents ?? [])
-            .map((obj) => obj.Key)
-            .filter((k): k is string => typeof k === 'string' && k.length > 0);
-
-          if (batchKeys.length > 0) {
-            await this.sendDeleteObjectsBatch(
-              bucketName,
-              batchKeys,
-              `Failed to delete objects from bucket "${bucketName}"`,
-            );
-            deletedCount += batchKeys.length;
-          }
-
-          continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
-        } while (continuationToken);
+        deletedCount = await this.deleteListedObjectsLoop(
+          bucketName,
+          normalizedPrefix,
+          `Failed to delete objects from bucket "${bucketName}"`,
+        );
       }
 
       return { deletedCount };
@@ -465,6 +554,26 @@ export class RustfsS3Service implements OnModuleDestroy {
         throw err;
       }
       throw mapStorageError(err, `Failed to delete objects from bucket "${bucketName}"`);
+    }
+  }
+
+  async deleteObjectsByPrefix(bucketName: string, prefix: string): Promise<number> {
+    if (prefix.trim().length === 0) {
+      throw new Error('Prefix must not be empty when deleting objects by prefix');
+    }
+    const safePrefix = objectKeySchema.parse(prefix);
+
+    try {
+      return await this.deleteListedObjectsLoop(
+        bucketName,
+        safePrefix,
+        `Failed to delete objects with prefix "${safePrefix}" in bucket "${bucketName}"`,
+      );
+    } catch (err) {
+      throw mapStorageError(
+        err,
+        `Failed to delete objects with prefix "${safePrefix}" in bucket "${bucketName}"`,
+      );
     }
   }
 
