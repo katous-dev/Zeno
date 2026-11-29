@@ -18,6 +18,9 @@ const EXTENSION_MIME_MAP: Record<string, string> = {
   js: 'text/javascript',
   mp4: 'video/mp4',
   webm: 'video/webm',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  m4v: 'video/x-m4v',
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
   zip: 'application/zip',
@@ -60,6 +63,22 @@ export function isPreviewableImage(mimeType: string): boolean {
 
 export function isPreviewablePdf(mimeType: string): boolean {
   return mimeType === 'application/pdf';
+}
+
+const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'mkv', 'm4v']);
+
+export function isVideoObject(keyOrFileName: string, explicitMime?: string): boolean {
+  const mime = inferContentType(keyOrFileName, explicitMime);
+  if (mime.startsWith('video/')) {
+    return true;
+  }
+  const clean = keyOrFileName.replace(/\/+$/, '');
+  const dotIdx = clean.lastIndexOf('.');
+  if (dotIdx >= 0 && dotIdx < clean.length - 1) {
+    const ext = clean.slice(dotIdx + 1).toLowerCase();
+    return VIDEO_EXTENSIONS.has(ext);
+  }
+  return false;
 }
 
 export function normalizePrefix(prefix: string): string {

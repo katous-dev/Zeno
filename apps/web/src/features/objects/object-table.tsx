@@ -3,6 +3,7 @@
 import type {
   BucketDto,
   ListObjectsResponseDto,
+  MediaAssetDto,
   ObjectItemDto,
   PaginatedResponse,
   StorageOverviewDto,
@@ -24,6 +25,7 @@ import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
   ChevronRight,
+  Clapperboard,
   CornerLeftUp,
   Database,
   FileArchive,
@@ -53,13 +55,16 @@ import { SkeletonRow } from '@/components/skeleton-row';
 import { ApiClientError, apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import { formatBytes, formatDateTime } from '@/lib/formatters';
+import { listMediaAssets, triggerObjectTranscode } from '@/lib/media-api';
 import { usePortalSideSheet } from '@/lib/portal-slot-context';
 import { useGlobalSearch } from '@/lib/ui-context';
 import { CreateFolderModal } from './create-folder-modal';
+import { HlsStatusBadge } from './hls-status-badge';
 import {
   getParentPrefix,
   getRelativeDisplayName,
   inferContentType,
+  isVideoObject,
   normalizePrefix,
   splitPrefixSegments,
 } from './mime-utils';
@@ -88,7 +93,7 @@ export type ObjectBrowserRow =
 
 const ROW_HEIGHT_PX = 48;
 const GRID_COLS_CLASS =
-  'grid grid-cols-[44px_minmax(180px,1fr)_132px_108px_152px] items-center';
+  'grid grid-cols-[44px_minmax(180px,1fr)_120px_96px_136px_176px] items-center';
 
 const objectTableFeatures = tableFeatures({});
 const columnHelper = createColumnHelper<typeof objectTableFeatures, ObjectBrowserRow>();
@@ -97,8 +102,12 @@ interface ObjectTableMeta {
   allSelected: boolean;
   hasRows: boolean;
   selectedRowIds: Set<string>;
+  mediaAssetByKey: Map<string, MediaAssetDto>;
+  transcodingKeys: Set<string>;
+  isOverQuota: boolean;
   onToggleAll: (checked: boolean) => void;
   onToggleRow: (rowId: string) => void;
+  onTriggerTranscode: (key: string) => void;
 }
 
 function getObjectTableMeta(
@@ -190,6 +199,56 @@ const objectBrowserColumns = columnHelper.columns([
       </span>
     ),
   }),
+  columnHelper.display({
+    id: 'mediaHls',
+    header: 'Media / HLS',
+    cell: ({ row, table }) => {
+      const item = row.original;
+      if (item.kind === 'folder' || !isVideoObject(item.object.key, item.mimeLabel)) {
+        return (
+          <span className="text-xs" style={{ color: 'var(--md-on-surface-variant)' }}>
+            —
+          </span>
+        );
+      }
+
+      const meta = getObjectTableMeta(table.options.meta);
+      const asset = meta?.mediaAssetByKey.get(item.object.key);
+      const isTranscoding = meta?.transcodingKeys.has(item.object.key) ?? false;
+
+      if (
+        asset &&
+        (asset.hlsStatus === 'pending' ||
+          asset.hlsStatus === 'processing' ||
+          asset.hlsStatus === 'ready')
+      ) {
+        return <HlsStatusBadge status={asset.hlsStatus} />;
+      }
+
+      return (
+        <div className="flex items-center gap-1.5 min-w-0">
+          {asset?.hlsStatus === 'failed' && <HlsStatusBadge status="failed" />}
+          <button
+            type="button"
+            disabled={isTranscoding || Boolean(meta?.isOverQuota)}
+            onClick={(e) => {
+              e.stopPropagation();
+              meta?.onTriggerTranscode(item.object.key);
+            }}
+            aria-label={`Chuyển HLS ${item.displayName}`}
+            className="md-btn-tonal min-h-8 px-2.5 py-1 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            {isTranscoding ? (
+              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+            ) : (
+              <Clapperboard className="w-3 h-3" aria-hidden="true" />
+            )}
+            <span>Chuyển HLS</span>
+          </button>
+        </div>
+      );
+    },
+  }),
 ]);
 
 function isEditableOrModalActive(target: EventTarget | null): boolean {
@@ -277,6 +336,8 @@ export interface ObjectTableProps {
   currentPrefix: string;
   selectedRowIds: Set<string>;
   inspectedKey: string | null;
+  mediaAssetByKey: Map<string, MediaAssetDto>;
+  transcodingKeys: Set<string>;
   isLoading: boolean;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
@@ -285,6 +346,7 @@ export interface ObjectTableProps {
   onToggleAll: (checked: boolean) => void;
   onNavigateFolder: (prefix: string) => void;
   onInspectObject: (object: ObjectItemDto) => void;
+  onTriggerTranscode: (key: string) => void;
   onDropFiles: (files: FileList | File[]) => void;
   onLoadMore: () => void;
 }
@@ -294,6 +356,8 @@ export function ObjectTable({
   currentPrefix,
   selectedRowIds,
   inspectedKey,
+  mediaAssetByKey,
+  transcodingKeys,
   isLoading,
   hasNextPage,
   isFetchingNextPage,
@@ -302,6 +366,7 @@ export function ObjectTable({
   onToggleAll,
   onNavigateFolder,
   onInspectObject,
+  onTriggerTranscode,
   onDropFiles,
   onLoadMore,
 }: ObjectTableProps) {
@@ -319,11 +384,25 @@ export function ObjectTable({
           allSelected,
           hasRows: rows.length > 0,
           selectedRowIds,
+          mediaAssetByKey,
+          transcodingKeys,
+          isOverQuota,
           onToggleAll,
           onToggleRow,
+          onTriggerTranscode,
         },
       }) as unknown as TableMeta<typeof objectTableFeatures, ObjectBrowserRow>,
-    [allSelected, onToggleAll, onToggleRow, rows.length, selectedRowIds],
+    [
+      allSelected,
+      isOverQuota,
+      mediaAssetByKey,
+      onToggleAll,
+      onToggleRow,
+      onTriggerTranscode,
+      rows.length,
+      selectedRowIds,
+      transcodingKeys,
+    ],
   );
 
   const table = useTable({
@@ -415,14 +494,14 @@ export function ObjectTable({
       }`}
     >
       {isLoading ? (
-        <SkeletonRow count={6} columns={5} />
+        <SkeletonRow count={6} columns={6} />
       ) : (
         <div
           ref={scrollRef}
           onScroll={handleScroll}
           className="max-h-[560px] overflow-auto min-w-0"
         >
-          <table className="w-full min-w-[640px] text-left border-collapse text-sm block">
+          <table className="w-full min-w-[760px] text-left border-collapse text-sm block">
             <thead
               className="sticky top-0 z-10 block"
               style={{
@@ -459,7 +538,7 @@ export function ObjectTable({
                   className="md-row h-12 min-h-[48px] max-h-[48px] px-3 flex items-center gap-2 cursor-pointer text-xs font-mono-tech"
                   style={{ color: 'var(--md-on-surface-variant)' }}
                 >
-                  <td colSpan={5} className="flex items-center gap-2">
+                  <td colSpan={6} className="flex items-center gap-2">
                     <CornerLeftUp className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>.. (Thư mục cha)</span>
                   </td>
@@ -471,7 +550,7 @@ export function ObjectTable({
               <tbody className="block">
                 <tr className="block">
                   <td
-                    colSpan={5}
+                    colSpan={6}
                     className="py-12 px-4 text-center text-xs block"
                     style={{ color: 'var(--md-on-surface-variant)' }}
                   >
@@ -587,6 +666,7 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
   const [inspectedObject, setInspectedObject] = useState<ObjectItemDto | null>(null);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [transcodingKeys, setTranscodingKeys] = useState<Set<string>>(new Set());
 
   const overviewQuery = useQuery({
     queryKey: ['/api/buckets/overview'],
@@ -680,6 +760,42 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: Boolean(isAuthenticated && activeBucket),
   });
+
+  const mediaAssetsQuery = useQuery({
+    queryKey: ['media-assets', activeBucket?.id ?? ''],
+    queryFn: () => {
+      if (!activeBucket) {
+        throw new Error('Bucket chưa sẵn sàng');
+      }
+      return listMediaAssets(activeBucket.id);
+    },
+    enabled: Boolean(isAuthenticated && activeBucket),
+    refetchInterval: (query) => {
+      const assets = query.state.data ?? [];
+      const hasInFlight = assets.some(
+        (asset) =>
+          !asset.supersededAt &&
+          !asset.deletedAt &&
+          (asset.hlsStatus === 'pending' || asset.hlsStatus === 'processing'),
+      );
+      return hasInFlight ? 4000 : false;
+    },
+  });
+
+  const mediaAssetByKey = useMemo(() => {
+    const map = new Map<string, MediaAssetDto>();
+    const assets = mediaAssetsQuery.data ?? [];
+    for (const asset of assets) {
+      if (asset.supersededAt || asset.deletedAt) {
+        continue;
+      }
+      const existing = map.get(asset.objectKey);
+      if (!existing || existing.createdAt < asset.createdAt) {
+        map.set(asset.objectKey, asset);
+      }
+    }
+    return map;
+  }, [mediaAssetsQuery.data]);
 
   const allRows = useMemo<ObjectBrowserRow[]>(() => {
     const pages = objectsInfiniteQuery.data?.pages ?? [];
@@ -910,8 +1026,50 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
       void queryClient.invalidateQueries({
         queryKey: ['/api/buckets', activeBucket.id, 'objects'],
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['media-assets', activeBucket.id],
+      });
       void queryClient.invalidateQueries({ queryKey: ['/api/buckets'] });
       void queryClient.invalidateQueries({ queryKey: ['/api/buckets/overview'] });
+    },
+  });
+
+  const transcodeMutation = useMutation({
+    mutationFn: async (key: string) => {
+      if (!activeBucket) {
+        throw new Error('Bucket chưa sẵn sàng');
+      }
+      return triggerObjectTranscode(activeBucket.id, { key });
+    },
+    onMutate: (key) => {
+      setMutationError(null);
+      setTranscodingKeys((prev) => {
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
+    },
+    onSuccess: async () => {
+      if (!activeBucket) {
+        return;
+      }
+      await queryClient.invalidateQueries({
+        queryKey: ['media-assets', activeBucket.id],
+      });
+    },
+    onError: (err) => {
+      setMutationError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Không thể xếp hàng chuyển HLS lúc này. Vui lòng thử lại.',
+      );
+    },
+    onSettled: (_data, _err, key) => {
+      setTranscodingKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
     },
   });
 
@@ -988,9 +1146,27 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
     [mutateDeleteItems],
   );
 
+  const { mutate: mutateTranscode } = transcodeMutation;
+
+  const handleTriggerTranscode = useCallback(
+    (key: string) => {
+      mutateTranscode(key);
+    },
+    [mutateTranscode],
+  );
+
   const handleCloseInspector = useCallback(() => {
     setInspectedObject(null);
   }, []);
+
+  const isOverQuota = overviewQuery.data?.isOverQuota ?? false;
+  const inspectedMediaAsset = inspectedObject
+    ? (mediaAssetByKey.get(inspectedObject.key) ?? null)
+    : null;
+  const isInspectedTranscoding = inspectedObject
+    ? transcodingKeys.has(inspectedObject.key)
+    : false;
+  const cdnEndpoint = overviewQuery.data?.cdnEndpoint;
 
   const inspectorNode = useMemo(
     () =>
@@ -998,6 +1174,11 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
         <ObjectInspector
           bucket={activeBucket}
           object={inspectedObject}
+          mediaAsset={inspectedMediaAsset}
+          cdnEndpoint={cdnEndpoint}
+          onTriggerTranscode={handleTriggerTranscode}
+          isTranscoding={isInspectedTranscoding}
+          isOverQuota={isOverQuota}
           onClose={handleCloseInspector}
           onDeleteObject={handleInspectorDelete}
           deleting={isDeletingItems}
@@ -1005,16 +1186,20 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
       ) : null,
     [
       activeBucket,
+      cdnEndpoint,
       handleCloseInspector,
       handleInspectorDelete,
+      handleTriggerTranscode,
+      inspectedMediaAsset,
       inspectedObject,
       isDeletingItems,
+      isInspectedTranscoding,
+      isOverQuota,
     ],
   );
 
   const sideSheetDockedInPortal = usePortalSideSheet(inspectorNode);
 
-  const isOverQuota = overviewQuery.data?.isOverQuota ?? false;
   const prefixSegments = useMemo(() => splitPrefixSegments(currentPrefix), [currentPrefix]);
 
   if (!authLoading && !bucketsQuery.isLoading && !activeBucket) {
@@ -1195,6 +1380,8 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
           currentPrefix={currentPrefix}
           selectedRowIds={selectedRowIds}
           inspectedKey={inspectedObject?.key ?? null}
+          mediaAssetByKey={mediaAssetByKey}
+          transcodingKeys={transcodingKeys}
           isLoading={authLoading || bucketsQuery.isLoading || objectsInfiniteQuery.isLoading}
           hasNextPage={Boolean(objectsInfiniteQuery.hasNextPage)}
           isFetchingNextPage={objectsInfiniteQuery.isFetchingNextPage}
@@ -1203,6 +1390,7 @@ export function BucketBrowserScreen({ bucketName }: BucketBrowserScreenProps) {
           onToggleAll={handleToggleAll}
           onNavigateFolder={navigateToPrefix}
           onInspectObject={(obj) => setInspectedObject(obj)}
+          onTriggerTranscode={handleTriggerTranscode}
           onDropFiles={handleEnqueueFiles}
           onLoadMore={() => void objectsInfiniteQuery.fetchNextPage()}
         />

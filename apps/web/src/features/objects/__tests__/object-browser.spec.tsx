@@ -1,6 +1,8 @@
 import type {
   BucketDto,
   ListObjectsResponseDto,
+  MediaAssetDto,
+  MediaSignedUrlResponseDto,
   PaginatedResponse,
   StorageOverviewDto,
 } from '@rustfs-cloud/shared';
@@ -669,5 +671,442 @@ describe('Task 12: Virtualized Object Browser, SideSheet Inspector & Upload Queu
 
     expect(await screen.findByText(/Chưa có Bucket để duyệt đối tượng/i)).toBeDefined();
     expect(screen.getByRole('link', { name: /Đi tới Quản lý Buckets/i })).toBeDefined();
+  });
+
+  it('Phase 3 Task 2: renders HLS status badges, triggers manual "Chuyển HLS", and shows Public CDN Preset + HLS/poster URLs for public buckets', async () => {
+    mockBucketParam = SAMPLE_BUCKET_B.rustfsBucketName;
+
+    const overviewWithCdn: StorageOverviewDto = {
+      ...SAMPLE_OVERVIEW,
+      cdnEndpoint: 'https://cdn.rustfs.example.com',
+    };
+
+    const publicBucket: BucketDto = {
+      ...SAMPLE_BUCKET_B,
+      cdnEnabled: true,
+    };
+
+    let assets: MediaAssetDto[] = [
+      {
+        id: 'asset-ready-1',
+        userId: 'user-1',
+        bucketId: publicBucket.id,
+        objectKey: 'clip-ready.mp4',
+        kind: 'video',
+        sourceSizeBytes: 5 * MIB,
+        sourceEtag: '"v1"',
+        mimeDetected: 'video/mp4',
+        width: 1920,
+        height: 1080,
+        durationMs: 12_000,
+        derivedBucket: 'zeno-media-derived',
+        derivedPrefix: 'user-1/b2/asset-ready-1',
+        derivedBytes: 2 * MIB,
+        hlsStatus: 'ready',
+        hlsRenditions: [{ height: 720, width: 1280, bitrateKbps: 2500 }],
+        webhookUrl: null,
+        supersededAt: null,
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:05:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'asset-proc-2',
+        userId: 'user-1',
+        bucketId: publicBucket.id,
+        objectKey: 'clip-processing.mov',
+        kind: 'video',
+        sourceSizeBytes: 8 * MIB,
+        sourceEtag: '"v2"',
+        mimeDetected: 'video/quicktime',
+        width: null,
+        height: null,
+        durationMs: null,
+        derivedBucket: null,
+        derivedPrefix: null,
+        derivedBytes: 0,
+        hlsStatus: 'processing',
+        hlsRenditions: null,
+        webhookUrl: null,
+        supersededAt: null,
+        createdAt: '2026-11-29T01:00:00.000Z',
+        updatedAt: '2026-11-29T01:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'asset-superseded-old',
+        userId: 'user-1',
+        bucketId: publicBucket.id,
+        objectKey: 'clip-raw.mkv',
+        kind: 'video',
+        sourceSizeBytes: 4 * MIB,
+        sourceEtag: '"old"',
+        mimeDetected: 'video/x-matroska',
+        width: null,
+        height: null,
+        durationMs: null,
+        derivedBucket: null,
+        derivedPrefix: null,
+        derivedBytes: 0,
+        hlsStatus: 'ready',
+        hlsRenditions: null,
+        webhookUrl: null,
+        supersededAt: '2026-11-29T00:30:00.000Z',
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:30:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const transcodeCalls: Array<{ key: string }> = [];
+    let mediaAssetsFetchCount = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === `${API_BASE_URL}/api/auth/me`) {
+        return jsonResponse(200, SAMPLE_ME);
+      }
+      if (url === `${API_BASE_URL}/api/buckets/overview`) {
+        return jsonResponse(200, overviewWithCdn);
+      }
+      if (url === `${API_BASE_URL}/api/buckets`) {
+        return jsonResponse(200, {
+          data: [SAMPLE_BUCKET_A, publicBucket],
+          nextCursor: null,
+        });
+      }
+      if (url.startsWith(`${API_BASE_URL}/api/buckets/${publicBucket.id}/objects?`)) {
+        return jsonResponse(200, {
+          folders: [],
+          objects: [
+            {
+              key: 'hero.webp',
+              sizeBytes: 150_000,
+              lastModified: '2026-11-29T02:00:00.000Z',
+              etag: '"hero-etag"',
+            },
+            {
+              key: 'clip-ready.mp4',
+              sizeBytes: 5 * MIB,
+              lastModified: '2026-11-29T02:01:00.000Z',
+              etag: '"v1"',
+            },
+            {
+              key: 'clip-processing.mov',
+              sizeBytes: 8 * MIB,
+              lastModified: '2026-11-29T02:02:00.000Z',
+              etag: '"v2"',
+            },
+            {
+              key: 'clip-raw.mkv',
+              sizeBytes: 4 * MIB,
+              lastModified: '2026-11-29T02:03:00.000Z',
+              etag: '"v3"',
+            },
+          ],
+          nextCursor: null,
+        } satisfies ListObjectsResponseDto);
+      }
+      if (
+        url === `${API_BASE_URL}/api/media/assets?bucketId=${encodeURIComponent(publicBucket.id)}` &&
+        method === 'GET'
+      ) {
+        mediaAssetsFetchCount += 1;
+        return jsonResponse(200, assets);
+      }
+      if (
+        url === `${API_BASE_URL}/api/buckets/${publicBucket.id}/objects/transcode` &&
+        method === 'POST'
+      ) {
+        const body = JSON.parse(String(init?.body)) as { key: string };
+        transcodeCalls.push(body);
+        assets = [
+          ...assets,
+          {
+            id: 'asset-new-pending',
+            userId: 'user-1',
+            bucketId: publicBucket.id,
+            objectKey: body.key,
+            kind: 'video',
+            sourceSizeBytes: 4 * MIB,
+            sourceEtag: '"v3"',
+            mimeDetected: 'video/x-matroska',
+            width: null,
+            height: null,
+            durationMs: null,
+            derivedBucket: null,
+            derivedPrefix: null,
+            derivedBytes: 0,
+            hlsStatus: 'pending',
+            hlsRenditions: null,
+            webhookUrl: null,
+            supersededAt: null,
+            createdAt: '2026-11-29T02:05:00.000Z',
+            updatedAt: '2026-11-29T02:05:00.000Z',
+            deletedAt: null,
+          },
+        ];
+        return jsonResponse(200, {
+          ok: true,
+          assetId: 'asset-new-pending',
+          jobId: 'job-new-1',
+        });
+      }
+      if (
+        url === `${API_BASE_URL}/api/buckets/${publicBucket.id}/objects/presign-get` &&
+        method === 'POST'
+      ) {
+        const body = JSON.parse(String(init?.body)) as { key: string };
+        return jsonResponse(200, {
+          url: `https://s3.rustfs.example.com/${publicBucket.rustfsBucketName}/${body.key}`,
+          expiresInSec: 900,
+        });
+      }
+      return jsonResponse(404, {});
+    }) as typeof fetch;
+
+    const { FullAppWrapper } = createWrapper();
+    render(
+      <FullAppWrapper>
+        <PortalLayout>
+          <BucketBrowserPage />
+        </PortalLayout>
+      </FullAppWrapper>,
+    );
+
+    expect(await screen.findByText('clip-ready.mp4')).toBeDefined();
+    expect(await screen.findByText('HLS sẵn sàng')).toBeDefined();
+    expect(screen.getByText('Đang nén')).toBeDefined();
+
+    // Superseded asset must NOT mark clip-raw.mkv as ready; instead "Chuyển HLS" is shown
+    const transcodeButton = screen.getByRole('button', {
+      name: /Chuyển HLS.*clip-raw\.mkv/i,
+    });
+    const fetchCountBeforeTranscode = mediaAssetsFetchCount;
+
+    await act(async () => {
+      fireEvent.click(transcodeButton);
+    });
+
+    await waitFor(() => {
+      expect(transcodeCalls).toEqual([{ key: 'clip-raw.mkv' }]);
+      expect(mediaAssetsFetchCount).toBeGreaterThan(fetchCountBeforeTranscode);
+    });
+    expect(await screen.findByText('Chờ xử lý')).toBeDefined();
+
+    // Inspect public image -> shows Preset CDN URLs (/p/thumb, /p/md, /p/lg, /p/orig)
+    await act(async () => {
+      fireEvent.click(screen.getByText('hero.webp'));
+    });
+
+    expect(
+      await screen.findByText(
+        `https://cdn.rustfs.example.com/p/thumb/${publicBucket.rustfsBucketName}/hero.webp`,
+      ),
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        `https://cdn.rustfs.example.com/p/md/${publicBucket.rustfsBucketName}/hero.webp`,
+      ),
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        `https://cdn.rustfs.example.com/p/lg/${publicBucket.rustfsBucketName}/hero.webp`,
+      ),
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        `https://cdn.rustfs.example.com/p/orig/${publicBucket.rustfsBucketName}/hero.webp`,
+      ),
+    ).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Tạo link CDN có chữ ký/i })).toBeNull();
+
+    // Inspect ready HLS video -> shows /v/<assetId>/hls/master.m3u8 and /v/<assetId>/poster.webp
+    await act(async () => {
+      fireEvent.click(screen.getByText('clip-ready.mp4'));
+    });
+
+    expect(
+      await screen.findByText('https://cdn.rustfs.example.com/v/asset-ready-1/hls/master.m3u8'),
+    ).toBeDefined();
+    expect(
+      screen.getByText('https://cdn.rustfs.example.com/v/asset-ready-1/poster.webp'),
+    ).toBeDefined();
+  });
+
+  it('Phase 3 Task 2: Private bucket hides unsigned /p/ and /v/ URLs and generates signed CDN URLs via POST /api/media/urls/sign', async () => {
+    mockBucketParam = SAMPLE_BUCKET_A.rustfsBucketName;
+
+    const overviewWithCdn: StorageOverviewDto = {
+      ...SAMPLE_OVERVIEW,
+      cdnEndpoint: 'https://cdn.rustfs.example.com',
+    };
+
+    const privateBucket: BucketDto = {
+      ...SAMPLE_BUCKET_A,
+      isPublicRead: false,
+      cdnEnabled: true,
+    };
+
+    const signCalls: unknown[] = [];
+
+    const readyPrivateVideo: MediaAssetDto = {
+      id: 'asset-priv-video-1',
+      userId: 'user-1',
+      bucketId: privateBucket.id,
+      objectKey: 'private-video.mp4',
+      kind: 'video',
+      sourceSizeBytes: 6 * MIB,
+      sourceEtag: '"pv1"',
+      mimeDetected: 'video/mp4',
+      width: 1280,
+      height: 720,
+      durationMs: 10_000,
+      derivedBucket: 'zeno-media-derived',
+      derivedPrefix: 'user-1/b1/asset-priv-video-1',
+      derivedBytes: 3 * MIB,
+      hlsStatus: 'ready',
+      hlsRenditions: [{ height: 720, width: 1280, bitrateKbps: 2500 }],
+      webhookUrl: null,
+      supersededAt: null,
+      createdAt: '2026-11-29T00:00:00.000Z',
+      updatedAt: '2026-11-29T00:05:00.000Z',
+      deletedAt: null,
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === `${API_BASE_URL}/api/auth/me`) {
+        return jsonResponse(200, SAMPLE_ME);
+      }
+      if (url === `${API_BASE_URL}/api/buckets/overview`) {
+        return jsonResponse(200, overviewWithCdn);
+      }
+      if (url === `${API_BASE_URL}/api/buckets`) {
+        return jsonResponse(200, {
+          data: [privateBucket],
+          nextCursor: null,
+        });
+      }
+      if (url.startsWith(`${API_BASE_URL}/api/buckets/${privateBucket.id}/objects?`)) {
+        return jsonResponse(200, {
+          folders: [],
+          objects: [
+            {
+              key: 'secret-photo.png',
+              sizeBytes: 220_000,
+              lastModified: '2026-11-29T03:00:00.000Z',
+              etag: '"sec-img"',
+            },
+            {
+              key: 'private-video.mp4',
+              sizeBytes: 6 * MIB,
+              lastModified: '2026-11-29T03:05:00.000Z',
+              etag: '"pv1"',
+            },
+          ],
+          nextCursor: null,
+        } satisfies ListObjectsResponseDto);
+      }
+      if (
+        url === `${API_BASE_URL}/api/media/assets?bucketId=${encodeURIComponent(privateBucket.id)}` &&
+        method === 'GET'
+      ) {
+        return jsonResponse(200, [readyPrivateVideo]);
+      }
+      if (
+        url === `${API_BASE_URL}/api/buckets/${privateBucket.id}/objects/presign-get` &&
+        method === 'POST'
+      ) {
+        const body = JSON.parse(String(init?.body)) as { key: string };
+        return jsonResponse(200, {
+          url: `https://s3.rustfs.example.com/${privateBucket.rustfsBucketName}/${body.key}`,
+          expiresInSec: 900,
+        });
+      }
+      if (url === `${API_BASE_URL}/api/media/urls/sign` && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        signCalls.push(body);
+        if (body.type === 'video_hls') {
+          return jsonResponse(200, {
+            url: 'https://cdn.rustfs.example.com/vs/sig456/1999999999/asset-priv-video-1/hls/master.m3u8',
+            expiresAt: '2026-11-29T04:05:00.000Z',
+            expiresInSec: 3600,
+          } satisfies MediaSignedUrlResponseDto);
+        }
+        return jsonResponse(200, {
+          url: `https://cdn.rustfs.example.com/s/sig123/1999999999/ops/${privateBucket.rustfsBucketName}/secret-photo.png`,
+          expiresAt: '2026-11-29T04:05:00.000Z',
+          expiresInSec: 3600,
+        } satisfies MediaSignedUrlResponseDto);
+      }
+      return jsonResponse(404, {});
+    }) as typeof fetch;
+
+    const { FullAppWrapper } = createWrapper();
+    const { container } = render(
+      <FullAppWrapper>
+        <PortalLayout>
+          <BucketBrowserPage />
+        </PortalLayout>
+      </FullAppWrapper>,
+    );
+
+    expect(await screen.findByText('secret-photo.png')).toBeDefined();
+
+    // Open private image in SideSheet Inspector
+    await act(async () => {
+      fireEvent.click(screen.getByText('secret-photo.png'));
+    });
+
+    const signImageBtn = await screen.findByRole('button', {
+      name: /Tạo link CDN có chữ ký/i,
+    });
+    expect(container.textContent).not.toContain('/p/thumb/');
+    expect(container.textContent).not.toContain('/p/md/');
+    expect(container.textContent).not.toContain('/p/lg/');
+    expect(container.textContent).not.toContain('/p/orig/');
+
+    await act(async () => {
+      fireEvent.click(signImageBtn);
+    });
+
+    expect(
+      await screen.findByText(
+        `https://cdn.rustfs.example.com/s/sig123/1999999999/ops/${privateBucket.rustfsBucketName}/secret-photo.png`,
+      ),
+    ).toBeDefined();
+    expect(signCalls[0]).toMatchObject({
+      type: 'image',
+      bucketId: privateBucket.id,
+      key: 'secret-photo.png',
+    });
+
+    // Switch to private ready HLS video -> must NOT expose unsigned /v/... URL
+    await act(async () => {
+      fireEvent.click(screen.getByText('private-video.mp4'));
+    });
+
+    const signVideoBtn = await screen.findByRole('button', {
+      name: /Tạo link CDN có chữ ký/i,
+    });
+    expect(container.textContent).not.toContain('/v/asset-priv-video-1/');
+
+    await act(async () => {
+      fireEvent.click(signVideoBtn);
+    });
+
+    expect(
+      await screen.findByText(
+        'https://cdn.rustfs.example.com/vs/sig456/1999999999/asset-priv-video-1/hls/master.m3u8',
+      ),
+    ).toBeDefined();
+    expect(signCalls[1]).toEqual({
+      type: 'video_hls',
+      assetId: 'asset-priv-video-1',
+      expiresInSec: 3600,
+    });
   });
 });

@@ -30,6 +30,9 @@ export function UploadQueueWidget({ store = uploadQueueStore }: UploadQueueWidge
       void queryClient.invalidateQueries({
         queryKey: ['/api/buckets', job.bucketId, 'objects'],
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['media-assets', job.bucketId],
+      });
       void queryClient.invalidateQueries({ queryKey: ['/api/buckets'] });
       void queryClient.invalidateQueries({ queryKey: ['/api/buckets/overview'] });
     });

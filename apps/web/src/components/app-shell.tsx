@@ -5,6 +5,7 @@ import type {
   AdminSystemStatsDto,
   AuditLogDto,
   BucketDto,
+  MediaApiKeyDto,
   PaginatedResponse,
   PlanDto,
   StorageOverviewDto,
@@ -14,6 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   Boxes,
+  Clapperboard,
   Database,
   FolderOpen,
   KeyRound,
@@ -28,6 +30,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
+import { listMediaKeys } from '@/lib/media-api';
 import { QuotaBar } from './quota-bar';
 import { SkeletonRow } from './skeleton-row';
 import { TopBar } from './top-bar';
@@ -116,6 +119,20 @@ export function AppShell({
         return;
       }
 
+      if (href === '/media-keys') {
+        void queryClient.prefetchQuery<MediaApiKeyDto[]>({
+          queryKey: ['/api/media/keys'],
+          queryFn: () => listMediaKeys(),
+          staleTime: 30_000,
+        });
+        void queryClient.prefetchQuery({
+          queryKey: ['/api/buckets'],
+          queryFn: () => apiFetch<PaginatedResponse<BucketDto>>('/api/buckets'),
+          staleTime: 30_000,
+        });
+        return;
+      }
+
       if (user.role !== 'super_admin') {
         return;
       }
@@ -193,6 +210,7 @@ export function AppShell({
     { href: '/buckets', label: 'Buckets', icon: Database, badge: bucketCount },
     { href: '/browser', label: 'Object Browser', icon: FolderOpen },
     { href: '/access-keys', label: 'Access Keys', icon: KeyRound },
+    { href: '/media-keys', label: 'Media Keys', icon: Clapperboard },
     { href: '/guide', label: 'Hướng dẫn kết nối', icon: BookOpen },
   ];
 
