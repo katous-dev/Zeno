@@ -132,6 +132,12 @@ services:
       SMTP_HOST: ${SMTP_HOST:-127.0.0.1}
       SMTP_PORT: ${SMTP_PORT:-1025}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      CDN_PUBLIC_ENDPOINT: https://${CDN_DOMAIN:-cdn.example-storage.com}
+      MEDIA_DERIVED_BUCKET: ${MEDIA_DERIVED_BUCKET:-zeno-media-derived}
+      MEDIA_SECRET_ENCRYPTION_KEY: ${MEDIA_SECRET_ENCRYPTION_KEY:-replace-with-at-least-32-character-media-encryption-key}
+      MEDIA_CDN_HMAC_SECRET: ${MEDIA_CDN_HMAC_SECRET:-replace-with-at-least-32-character-media-cdn-hmac-secret}
+      MEDIA_INTERNAL_WEBHOOK_SECRET: ${MEDIA_INTERNAL_WEBHOOK_SECRET:-replace-with-at-least-32-character-media-webhook-secret}
+      MEDIA_CACHE_MAX_BYTES: ${MEDIA_CACHE_MAX_BYTES:-1073741824}
     networks:
       - internal
     healthcheck:
@@ -179,6 +185,91 @@ services:
       retries: 10
       start_period: 15s
 
+  media-gateway:
+    build:
+      context: ../services/media
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    mem_limit: 512m
+    cpus: 1.00
+    user: "10001:10001"
+    command: ["zeno-media", "--mode", "gateway"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    environment:
+      MEDIA_MODE: gateway
+      PORT: "8080"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rustfs_cloud}:${POSTGRES_PASSWORD:-replace-with-strong-postgres-password}@postgres:5432/${POSTGRES_DB:-rustfs_cloud}
+      REDIS_URL: redis://redis:6379
+      RUSTFS_INTERNAL_ENDPOINT: http://rustfs:9000
+      RUSTFS_REGION: ${RUSTFS_REGION:-us-east-1}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfs_portal_admin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-replace-with-strong-rustfs-admin-secret-key}
+      MEDIA_DERIVED_BUCKET: ${MEDIA_DERIVED_BUCKET:-zeno-media-derived}
+      MEDIA_CDN_HMAC_SECRET: ${MEDIA_CDN_HMAC_SECRET:-replace-with-at-least-32-character-media-cdn-hmac-secret}
+      MEDIA_INTERNAL_WEBHOOK_SECRET: ${MEDIA_INTERNAL_WEBHOOK_SECRET:-replace-with-at-least-32-character-media-webhook-secret}
+      API_INTERNAL_URL: http://api:4000
+      MEDIA_CACHE_DIR: /var/cache/zeno-media
+      MEDIA_CACHE_MAX_BYTES: ${MEDIA_CACHE_MAX_BYTES:-1073741824}
+      MAX_CONCURRENT_TRANSFORMS: ${MAX_CONCURRENT_TRANSFORMS:-4}
+    volumes:
+      - media_cache:/var/cache/zeno-media
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  media-worker:
+    build:
+      context: ../services/media
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 1536m
+    cpus: 1.50
+    user: "10001:10001"
+    command: ["zeno-media", "--mode", "worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      MEDIA_MODE: worker
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rustfs_cloud}:${POSTGRES_PASSWORD:-replace-with-strong-postgres-password}@postgres:5432/${POSTGRES_DB:-rustfs_cloud}
+      REDIS_URL: redis://redis:6379
+      RUSTFS_INTERNAL_ENDPOINT: http://rustfs:9000
+      RUSTFS_REGION: ${RUSTFS_REGION:-us-east-1}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfs_portal_admin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-replace-with-strong-rustfs-admin-secret-key}
+      MEDIA_DERIVED_BUCKET: ${MEDIA_DERIVED_BUCKET:-zeno-media-derived}
+      MEDIA_CDN_HMAC_SECRET: ${MEDIA_CDN_HMAC_SECRET:-replace-with-at-least-32-character-media-cdn-hmac-secret}
+      MEDIA_INTERNAL_WEBHOOK_SECRET: ${MEDIA_INTERNAL_WEBHOOK_SECRET:-replace-with-at-least-32-character-media-webhook-secret}
+      API_INTERNAL_URL: http://api:4000
+      MEDIA_TMP_DIR: /var/lib/zeno-media-tmp
+      FFMPEG_THREADS: ${FFMPEG_THREADS:-2}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+    volumes:
+      - media_tmp:/var/lib/zeno-media-tmp
+    networks:
+      - internal
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -191,6 +282,8 @@ services:
         condition: service_healthy
       rustfs:
         condition: service_healthy
+      media-gateway:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"
@@ -198,6 +291,7 @@ services:
       APP_DOMAIN: ${APP_DOMAIN:-app.example-storage.com}
       API_DOMAIN: ${API_DOMAIN:-api.example-storage.com}
       S3_DOMAIN: ${S3_DOMAIN:-s3.example-storage.com}
+      CDN_DOMAIN: ${CDN_DOMAIN:-cdn.example-storage.com}
       ACME_EMAIL: ${ACME_EMAIL:-ops@example-storage.com}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -224,3 +318,5 @@ volumes:
   rustfs_d3:
   caddy_data:
   caddy_config:
+  media_cache:
+  media_tmp:

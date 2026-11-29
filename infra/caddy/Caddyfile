@@ -42,3 +42,14 @@
 		flush_interval -1
 	}
 }
+
+{$CDN_DOMAIN} {
+	header {
+		-Server
+	}
+
+	# Preserve media-gateway security/cache/CORS headers and stream responses unbuffered.
+	reverse_proxy media-gateway:8080 {
+		flush_interval -1
+	}
+}

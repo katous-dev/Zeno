@@ -89,9 +89,91 @@ services:
       timeout: 3s
       retries: 10
 
+  media-gateway:
+    profiles: ["media"]
+    build:
+      context: ../services/media
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    user: "10001:10001"
+    command: ["zeno-media", "--mode", "gateway"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      MEDIA_MODE: gateway
+      PORT: "8080"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rustfs_cloud}:${POSTGRES_PASSWORD:-rustfs_cloud_dev}@postgres:5432/${POSTGRES_DB:-rustfs_cloud}
+      REDIS_URL: redis://redis:6379
+      RUSTFS_INTERNAL_ENDPOINT: http://rustfs:9000
+      RUSTFS_REGION: ${RUSTFS_REGION:-us-east-1}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin}
+      MEDIA_DERIVED_BUCKET: ${MEDIA_DERIVED_BUCKET:-zeno-media-derived}
+      MEDIA_CDN_HMAC_SECRET: ${MEDIA_CDN_HMAC_SECRET:-dev-only-media-cdn-hmac-secret-32chars}
+      MEDIA_INTERNAL_WEBHOOK_SECRET: ${MEDIA_INTERNAL_WEBHOOK_SECRET:-dev-only-media-internal-webhook-32c}
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://host.docker.internal:4000}
+      MEDIA_CACHE_DIR: /var/cache/zeno-media
+      MEDIA_CACHE_MAX_BYTES: ${MEDIA_CACHE_MAX_BYTES:-1073741824}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - media_cache:/var/cache/zeno-media
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  media-worker:
+    profiles: ["media"]
+    build:
+      context: ../services/media
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    user: "10001:10001"
+    command: ["zeno-media", "--mode", "worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    environment:
+      MEDIA_MODE: worker
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rustfs_cloud}:${POSTGRES_PASSWORD:-rustfs_cloud_dev}@postgres:5432/${POSTGRES_DB:-rustfs_cloud}
+      REDIS_URL: redis://redis:6379
+      RUSTFS_INTERNAL_ENDPOINT: http://rustfs:9000
+      RUSTFS_REGION: ${RUSTFS_REGION:-us-east-1}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin}
+      MEDIA_DERIVED_BUCKET: ${MEDIA_DERIVED_BUCKET:-zeno-media-derived}
+      MEDIA_CDN_HMAC_SECRET: ${MEDIA_CDN_HMAC_SECRET:-dev-only-media-cdn-hmac-secret-32chars}
+      MEDIA_INTERNAL_WEBHOOK_SECRET: ${MEDIA_INTERNAL_WEBHOOK_SECRET:-dev-only-media-internal-webhook-32c}
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://host.docker.internal:4000}
+      MEDIA_TMP_DIR: /var/lib/zeno-media-tmp
+      FFMPEG_THREADS: ${FFMPEG_THREADS:-2}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - media_tmp:/var/lib/zeno-media-tmp
+
 volumes:
   postgres_data:
   rustfs_d0:
   rustfs_d1:
   rustfs_d2:
   rustfs_d3:
+  media_cache:
+  media_tmp:
