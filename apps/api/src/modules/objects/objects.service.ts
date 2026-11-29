@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
 	type AbortMultipartInput,
 	type CompleteMediaUploadInput,
@@ -57,6 +57,8 @@ export interface MultipartUploadSession {
 
 @Injectable()
 export class ObjectsService {
+	private readonly logger = new Logger(ObjectsService.name);
+
 	constructor(
 		@Inject(DRIZZLE_DB) private readonly db: DrizzleDb,
 		@Inject(BucketsService) private readonly bucketsService: BucketsService,
@@ -457,12 +459,27 @@ export class ObjectsService {
 		return { url, expectedContentLength };
 	}
 
+	private isTranscodeEligibilityError(err: unknown): err is AppError {
+		return (
+			err instanceof AppError &&
+			(err.code === 'FORBIDDEN' ||
+				err.code === 'FILE_TOO_LARGE' ||
+				err.code === 'QUOTA_EXCEEDED')
+		);
+	}
+
 	async completeMultipart(
 		userId: string,
 		bucketId: string,
 		rawInput: CompleteMultipartInput,
 		meta?: RequestMeta,
-	): Promise<{ ok: true; key: string; etag: string | null }> {
+	): Promise<{
+		ok: true;
+		key: string;
+		etag: string | null;
+		assetId: string | null;
+		jobId: string | null;
+	}> {
 		const parsed = completeMultipartSchema.safeParse(rawInput);
 		if (!parsed.success) {
 			throw new AppError('VALIDATION_ERROR', 400, 'Validation failed', {
@@ -523,47 +540,67 @@ export class ObjectsService {
 		let enqueuedAssetId: string | null = null;
 		let enqueuedJobId: string | null = null;
 
+		const recordMultipartAudit = () =>
+			this.auditLogsService.record({
+				actorUserId: userId,
+				targetUserId: userId,
+				action: 'object.multipart_complete',
+				resourceType: 'object',
+				resourceId: bucket.id,
+				metadata: {
+					rustfsBucketName: bucket.rustfsBucketName,
+					key: session.key,
+					declaredSize: session.declaredSize,
+					partCount: session.maxParts,
+					etag,
+					...(enqueuedAssetId
+						? { assetId: enqueuedAssetId, jobId: enqueuedJobId }
+						: {}),
+				},
+				ipAddress: meta?.ipAddress ?? undefined,
+				userAgent: meta?.userAgent ?? undefined,
+			});
+
 		if (
 			bucket.autoTranscodeVideo &&
-			this.mediaLifecycle.isVideoObject(session.key, session.contentType ?? null) &&
+			this.mediaLifecycle.isVideoObject(
+				session.key,
+				session.contentType ?? null,
+			) &&
 			session.declaredSize > 0
 		) {
-			const enqueued = await this.mediaLifecycle.enqueueVideoAssetAndJob({
-				userId,
-				bucketId: bucket.id,
-				objectKey: session.key,
-				sourceSizeBytes: session.declaredSize,
-				sourceEtag: normalizedEtag,
-				contentType: session.contentType ?? null,
-				autoEnqueueHls: true,
-			});
-			enqueuedAssetId = enqueued.asset.id;
-			enqueuedJobId = enqueued.job?.id ?? null;
+			try {
+				const enqueued = await this.mediaLifecycle.enqueueVideoAssetAndJob({
+					userId,
+					bucketId: bucket.id,
+					objectKey: session.key,
+					sourceSizeBytes: session.declaredSize,
+					sourceEtag: normalizedEtag,
+					contentType: session.contentType ?? null,
+					autoEnqueueHls: true,
+				});
+				enqueuedAssetId = enqueued.asset.id;
+				enqueuedJobId = enqueued.job?.id ?? null;
+			} catch (err) {
+				if (this.isTranscodeEligibilityError(err)) {
+					this.logger.warn(
+						`Skipping passive auto-transcode after multipart upload for bucket ${bucket.id} key "${session.key}": ${err.code} (${err.message})`,
+					);
+				} else {
+					await recordMultipartAudit();
+					throw err;
+				}
+			}
 		}
 
-		await this.auditLogsService.record({
-			actorUserId: userId,
-			targetUserId: userId,
-			action: 'object.multipart_complete',
-			resourceType: 'object',
-			resourceId: bucket.id,
-			metadata: {
-				rustfsBucketName: bucket.rustfsBucketName,
-				key: session.key,
-				declaredSize: session.declaredSize,
-				partCount: session.maxParts,
-				etag,
-				...(enqueuedAssetId ? { assetId: enqueuedAssetId, jobId: enqueuedJobId } : {}),
-			},
-			ipAddress: meta?.ipAddress ?? undefined,
-			userAgent: meta?.userAgent ?? undefined,
-		});
+		await recordMultipartAudit();
 
 		return {
 			ok: true,
 			key: session.key,
 			etag,
-			...(enqueuedAssetId ? { assetId: enqueuedAssetId, jobId: enqueuedJobId } : {}),
+			assetId: enqueuedAssetId,
+			jobId: enqueuedJobId,
 		};
 	}
 
@@ -605,48 +642,64 @@ export class ObjectsService {
 			input.key,
 		);
 
+		await this.bucketsService.invalidateOverviewCache(userId);
+
 		let assetId: string | null = null;
 		let jobId: string | null = null;
 
+		const recordPutCompleteAudit = () =>
+			this.auditLogsService.record({
+				actorUserId: userId,
+				targetUserId: userId,
+				action: 'object.put_complete',
+				resourceType: 'object',
+				resourceId: bucket.id,
+				metadata: {
+					rustfsBucketName: bucket.rustfsBucketName,
+					key: input.key,
+					sizeBytes: head.sizeBytes,
+					etag: head.etag,
+					assetId,
+					jobId,
+				},
+				ipAddress: meta?.ipAddress ?? undefined,
+				userAgent: meta?.userAgent ?? undefined,
+			});
+
+		const isExplicitTranscode = input.transcodeVideo === true;
 		const shouldAutoTranscode =
-			(bucket.autoTranscodeVideo || input.transcodeVideo === true) &&
+			(bucket.autoTranscodeVideo || isExplicitTranscode) &&
 			input.transcodeVideo !== false &&
 			this.mediaLifecycle.isVideoObject(input.key, head.contentType) &&
 			head.sizeBytes > 0;
 
 		if (shouldAutoTranscode) {
-			const enqueued = await this.mediaLifecycle.enqueueVideoAssetAndJob({
-				userId,
-				bucketId: bucket.id,
-				objectKey: input.key,
-				sourceSizeBytes: head.sizeBytes,
-				sourceEtag: head.etag,
-				contentType: head.contentType,
-				webhookUrl: input.webhookUrl ?? null,
-				autoEnqueueHls: true,
-			});
-			assetId = enqueued.asset.id;
-			jobId = enqueued.job?.id ?? null;
+			try {
+				const enqueued = await this.mediaLifecycle.enqueueVideoAssetAndJob({
+					userId,
+					bucketId: bucket.id,
+					objectKey: input.key,
+					sourceSizeBytes: head.sizeBytes,
+					sourceEtag: head.etag,
+					contentType: head.contentType,
+					webhookUrl: input.webhookUrl ?? null,
+					autoEnqueueHls: true,
+				});
+				assetId = enqueued.asset.id;
+				jobId = enqueued.job?.id ?? null;
+			} catch (err) {
+				if (!isExplicitTranscode && this.isTranscodeEligibilityError(err)) {
+					this.logger.warn(
+						`Skipping passive auto-transcode after PUT upload for bucket ${bucket.id} key "${input.key}": ${err.code} (${err.message})`,
+					);
+				} else {
+					await recordPutCompleteAudit();
+					throw err;
+				}
+			}
 		}
 
-		await this.bucketsService.invalidateOverviewCache(userId);
-		await this.auditLogsService.record({
-			actorUserId: userId,
-			targetUserId: userId,
-			action: 'object.put_complete',
-			resourceType: 'object',
-			resourceId: bucket.id,
-			metadata: {
-				rustfsBucketName: bucket.rustfsBucketName,
-				key: input.key,
-				sizeBytes: head.sizeBytes,
-				etag: head.etag,
-				assetId,
-				jobId,
-			},
-			ipAddress: meta?.ipAddress ?? undefined,
-			userAgent: meta?.userAgent ?? undefined,
-		});
+		await recordPutCompleteAudit();
 
 		return {
 			ok: true,

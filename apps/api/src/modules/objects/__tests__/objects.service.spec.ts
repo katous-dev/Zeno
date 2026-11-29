@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
 	afterAll,
 	beforeAll,
@@ -1039,6 +1039,150 @@ describe('ObjectsModule, Virtual Folders & Multipart Last-Part Size Enforcement'
 			bucketId: bucket.id,
 			jobType: 'video_hls',
 			status: 'pending',
+		});
+	});
+
+	it('does not abort completed S3 uploads or skip audit logging when passive autoTranscodeVideo is ineligible on Free plan, while still surfacing explicit transcodeVideo: true errors after audit logging', async () => {
+		const freePlan = await createTestPlan({
+			maxStorageBytes: 100 * MiB,
+			maxFileSizeBytes: 50 * MiB,
+			allowVideoHls: false,
+		});
+		const freeUser = await createTestUser(freePlan.id);
+		const freeBucket = await insertDbBucketRow(freeUser, 'free-auto-hls-bkt', 80 * MiB);
+		await db
+			.update(buckets)
+			.set({ autoTranscodeVideo: true })
+			.where(eq(buckets.id, freeBucket.id));
+
+		const headers = makeBearerHeader(freeUser);
+		const lpushSpy = vi.spyOn(redis, 'lpushAndTrim').mockResolvedValue(undefined);
+
+		// 1. Passive completePut (no transcodeVideo: true) succeeds with jobId: null + audit log
+		vi.spyOn(rustfsS3, 'headObject').mockResolvedValueOnce({
+			sizeBytes: 4 * MiB,
+			etag: 'etag-free-put',
+			contentType: 'video/mp4',
+		});
+		await redis.setEx(
+			`usage:overview:${freeUser.id}`,
+			45,
+			JSON.stringify({ stale: true }),
+		);
+
+		const passivePutRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${freeBucket.id}/objects/complete-put`,
+			headers,
+			payload: { key: 'videos/free-put.mp4' },
+		});
+		expect(passivePutRes.statusCode).toBe(200);
+		expect(passivePutRes.json()).toMatchObject({
+			ok: true,
+			key: 'videos/free-put.mp4',
+			sizeBytes: 4 * MiB,
+			etag: 'etag-free-put',
+			assetId: null,
+			jobId: null,
+		});
+		expect(lpushSpy).not.toHaveBeenCalled();
+		expect(await redis.get(`usage:overview:${freeUser.id}`)).toBeNull();
+
+		const putAudit = await db.query.auditLogs.findFirst({
+			where: and(
+				eq(auditLogs.resourceId, freeBucket.id),
+				eq(auditLogs.action, 'object.put_complete'),
+			),
+		});
+		expect(putAudit).toBeTruthy();
+		expect(putAudit?.metadata).toMatchObject({
+			key: 'videos/free-put.mp4',
+			assetId: null,
+			jobId: null,
+		});
+
+		// 2. Passive completeMultipart succeeds with jobId: null + audit log
+		vi.spyOn(rustfsS3, 'initMultipart').mockResolvedValueOnce({ uploadId: 'mpu-free-hls' });
+		vi.spyOn(rustfsS3, 'completeMultipart').mockResolvedValueOnce({ etag: '"free-mpu-etag"' });
+		createdRedisKeys.push('mpu:mpu-free-hls');
+
+		const initRes = await objectsService.initMultipart(freeUser.id, freeBucket.id, {
+			key: 'videos/free-mpu.mp4',
+			contentType: 'video/mp4',
+			declaredSize: 8 * MiB,
+		});
+
+		await redis.setEx(
+			`usage:overview:${freeUser.id}`,
+			45,
+			JSON.stringify({ stale: true }),
+		);
+
+		const passiveMpuRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${freeBucket.id}/objects/multipart/complete`,
+			headers,
+			payload: {
+				uploadId: initRes.uploadId,
+				parts: [{ partNumber: 1, etag: '"p1"' }],
+			},
+		});
+		expect(passiveMpuRes.statusCode).toBe(200);
+		expect(passiveMpuRes.json()).toMatchObject({
+			ok: true,
+			key: 'videos/free-mpu.mp4',
+			etag: '"free-mpu-etag"',
+			jobId: null,
+		});
+		expect(lpushSpy).not.toHaveBeenCalled();
+		expect(await redis.get(`mpu:${initRes.uploadId}`)).toBeNull();
+		expect(await redis.get(`usage:overview:${freeUser.id}`)).toBeNull();
+
+		const mpuAudit = await db.query.auditLogs.findFirst({
+			where: and(
+				eq(auditLogs.resourceId, freeBucket.id),
+				eq(auditLogs.action, 'object.multipart_complete'),
+			),
+		});
+		expect(mpuAudit).toBeTruthy();
+		expect(mpuAudit?.metadata).toMatchObject({
+			key: 'videos/free-mpu.mp4',
+		});
+
+		// 3. Explicit completePut with transcodeVideo: true still throws 403 FORBIDDEN, AFTER invalidating cache & recording object.put_complete audit log
+		await db.delete(auditLogs).where(eq(auditLogs.targetUserId, freeUser.id));
+		vi.spyOn(rustfsS3, 'headObject').mockResolvedValueOnce({
+			sizeBytes: 4 * MiB,
+			etag: 'etag-explicit-put',
+			contentType: 'video/mp4',
+		});
+		await redis.setEx(
+			`usage:overview:${freeUser.id}`,
+			45,
+			JSON.stringify({ stale: true }),
+		);
+
+		const explicitPutRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${freeBucket.id}/objects/complete-put`,
+			headers,
+			payload: { key: 'videos/explicit-put.mp4', transcodeVideo: true },
+		});
+		expect(explicitPutRes.statusCode).toBe(403);
+		expect(explicitPutRes.json().error.code).toBe('FORBIDDEN');
+		expect(await redis.get(`usage:overview:${freeUser.id}`)).toBeNull();
+
+		const explicitAudit = await db.query.auditLogs.findFirst({
+			where: and(
+				eq(auditLogs.resourceId, freeBucket.id),
+				eq(auditLogs.action, 'object.put_complete'),
+			),
+		});
+		expect(explicitAudit).toBeTruthy();
+		expect(explicitAudit?.metadata).toMatchObject({
+			key: 'videos/explicit-put.mp4',
+			assetId: null,
+			jobId: null,
 		});
 	});
 

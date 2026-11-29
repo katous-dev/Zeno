@@ -133,7 +133,13 @@ export class ObjectsController {
 		@Param('bucketId') bucketId: string,
 		@Body() body: unknown,
 		@Req() req: FastifyRequest,
-	): Promise<{ ok: true; key: string; etag: string | null }> {
+	): Promise<{
+		ok: true;
+		key: string;
+		etag: string | null;
+		assetId: string | null;
+		jobId: string | null;
+	}> {
 		const input = completeMultipartSchema.parse(body);
 		return this.objectsService.completeMultipart(user.userId, bucketId, input, {
 			ipAddress: req.ip,
