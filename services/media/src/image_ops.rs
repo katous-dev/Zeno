@@ -201,6 +201,11 @@ fn map_image_error(err: image::ImageError) -> MediaError {
 }
 
 fn validate_ops(ops: &TransformOps, max_output_dim: u32) -> Result<(), MediaError> {
+    if max_output_dim == 0 {
+        return Err(MediaError::Config(
+            "max_output_dim must be at least 1".to_string(),
+        ));
+    }
     for (label, dim) in [("w", ops.w), ("h", ops.h)] {
         if let Some(v) = dim {
             if v == 0 || v > max_output_dim {
@@ -276,7 +281,8 @@ fn compute_resize_plan(
         }
         // Explicit Contain box: scale proportionally into w x h and center on exact w x h canvas.
         (FitMode::Contain, Some(tw), Some(th)) => {
-            let (fit_w, fit_h) = scale_proportional(src_w, src_h, Some(tw), Some(th), true);
+            let (fit_w, fit_h) =
+                scale_proportional(src_w, src_h, Some(tw), Some(th), true, max_output_dim);
             ResizePlan {
                 crop: None,
                 resize_w: fit_w,
@@ -285,24 +291,11 @@ fn compute_resize_plan(
                 canvas_h: th,
             }
         }
-        // Inside (or single-dimension Cover/Contain): preserve aspect ratio without padding.
+        // Inside (or single-dimension / no-dimension Cover/Contain): preserve aspect ratio
+        // without padding while clamping both output dimensions strictly to 1..=max_output_dim.
         (fit, w, h) => {
-            let upscale = !matches!(fit, FitMode::Inside);
-            let (rw, rh) = if w.is_none() && h.is_none() {
-                if src_w <= max_output_dim && src_h <= max_output_dim {
-                    (src_w, src_h)
-                } else {
-                    scale_proportional(
-                        src_w,
-                        src_h,
-                        Some(max_output_dim),
-                        Some(max_output_dim),
-                        false,
-                    )
-                }
-            } else {
-                scale_proportional(src_w, src_h, w, h, upscale)
-            };
+            let allow_upscale = !matches!(fit, FitMode::Inside) && (w.is_some() || h.is_some());
+            let (rw, rh) = scale_proportional(src_w, src_h, w, h, allow_upscale, max_output_dim);
             ResizePlan {
                 crop: None,
                 resize_w: rw,
@@ -320,41 +313,29 @@ fn scale_proportional(
     target_w: Option<u32>,
     target_h: Option<u32>,
     allow_upscale: bool,
+    max_output_dim: u32,
 ) -> (u32, u32) {
-    match (target_w, target_h) {
-        (Some(w), Some(h)) => {
-            let raw_scale = (w as f64 / src_w as f64).min(h as f64 / src_h as f64);
-            let scale = if allow_upscale {
-                raw_scale
-            } else {
-                raw_scale.min(1.0)
-            };
-            let out_w = ((src_w as f64) * scale).round().clamp(1.0, w as f64) as u32;
-            let out_h = ((src_h as f64) * scale).round().clamp(1.0, h as f64) as u32;
-            (out_w, out_h)
-        }
-        (Some(w), None) => {
-            if !allow_upscale && src_w <= w {
-                (src_w, src_h)
-            } else {
-                let out_h = (((src_h as f64) * (w as f64)) / (src_w as f64))
-                    .round()
-                    .max(1.0) as u32;
-                (w, out_h)
-            }
-        }
-        (None, Some(h)) => {
-            if !allow_upscale && src_h <= h {
-                (src_w, src_h)
-            } else {
-                let out_w = (((src_w as f64) * (h as f64)) / (src_h as f64))
-                    .round()
-                    .max(1.0) as u32;
-                (out_w, h)
-            }
-        }
-        (None, None) => (src_w, src_h),
-    }
+    let bound_w = target_w.unwrap_or(max_output_dim).min(max_output_dim);
+    let bound_h = target_h.unwrap_or(max_output_dim).min(max_output_dim);
+    let max_scale = (bound_w as f64 / src_w as f64).min(bound_h as f64 / src_h as f64);
+
+    let desired_scale = match (target_w, target_h) {
+        (Some(w), Some(h)) => (w as f64 / src_w as f64).min(h as f64 / src_h as f64),
+        (Some(w), None) => w as f64 / src_w as f64,
+        (None, Some(h)) => h as f64 / src_h as f64,
+        (None, None) => 1.0,
+    };
+
+    let uncapped_scale = if allow_upscale {
+        desired_scale
+    } else {
+        desired_scale.min(1.0)
+    };
+    let scale = uncapped_scale.min(max_scale);
+
+    let out_w = ((src_w as f64) * scale).round().clamp(1.0, bound_w as f64) as u32;
+    let out_h = ((src_h as f64) * scale).round().clamp(1.0, bound_h as f64) as u32;
+    (out_w, out_h)
 }
 
 fn execute_resize(

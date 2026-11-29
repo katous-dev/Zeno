@@ -498,6 +498,85 @@ fn transform_applies_exif_orientation_and_strips_all_exif_metadata() {
 }
 
 #[test]
+fn single_dimension_resize_enforces_max_output_dim() {
+    // 16x1000 extreme-aspect-ratio valid PNG (only 16k pixels, well under max_source_pixels).
+    let tall_png = build_valid_rgba_png(16, 1000, None);
+    let limits = TransformLimits {
+        max_input_bytes: 50 * 1024 * 1024,
+        max_source_pixels: 100_000_000,
+        max_output_dim: 256,
+    };
+
+    // Cover with single-dimension w=256 would compute h=16000 without max_output_dim clamping.
+    let cover_w = transform_image(
+        &tall_png,
+        &TransformOps {
+            w: Some(256),
+            h: None,
+            fit: FitMode::Cover,
+            q: 80,
+            f: OutputFormat::Png,
+        },
+        &limits,
+    )
+    .expect("single-dim cover w=256 should clamp proportionally within max_output_dim");
+    assert!(cover_w.width >= 1 && cover_w.width <= limits.max_output_dim);
+    assert!(cover_w.height >= 1 && cover_w.height <= limits.max_output_dim);
+    assert_eq!(cover_w.height, 256);
+
+    // Inside with single-dimension w=16 would preserve 16x1000 exceeding max_output_dim=256.
+    let inside_w = transform_image(
+        &tall_png,
+        &TransformOps {
+            w: Some(16),
+            h: None,
+            fit: FitMode::Inside,
+            q: 80,
+            f: OutputFormat::Png,
+        },
+        &limits,
+    )
+    .expect("single-dim inside w=16 should clamp tall image within max_output_dim");
+    assert!(inside_w.width >= 1 && inside_w.width <= limits.max_output_dim);
+    assert!(inside_w.height >= 1 && inside_w.height <= limits.max_output_dim);
+    assert_eq!(inside_w.height, 256);
+
+    // Wide 1000x16 PNG with single-dimension h=256 (Cover) and h=16 (Inside).
+    let wide_png = build_valid_rgba_png(1000, 16, None);
+    let cover_h = transform_image(
+        &wide_png,
+        &TransformOps {
+            w: None,
+            h: Some(256),
+            fit: FitMode::Cover,
+            q: 80,
+            f: OutputFormat::Png,
+        },
+        &limits,
+    )
+    .expect("single-dim cover h=256 should clamp proportionally within max_output_dim");
+    assert!(cover_h.width >= 1 && cover_h.width <= limits.max_output_dim);
+    assert!(cover_h.height >= 1 && cover_h.height <= limits.max_output_dim);
+    assert_eq!(cover_h.width, 256);
+
+    let inside_h = transform_image(
+        &wide_png,
+        &TransformOps {
+            w: None,
+            h: Some(16),
+            fit: FitMode::Inside,
+            q: 80,
+            f: OutputFormat::Png,
+        },
+        &limits,
+    )
+    .expect("single-dim inside h=16 should clamp wide image within max_output_dim");
+    assert!(inside_h.width >= 1 && inside_h.width <= limits.max_output_dim);
+    assert!(inside_h.height >= 1 && inside_h.height <= limits.max_output_dim);
+    assert_eq!(inside_h.width, 256);
+}
+
+#[test]
 fn disk_lru_cache_stores_evicts_lru_and_isolates_keys() {
     let k1 = DiskLruCache::build_key("bucket-a", "img.png", "etag-1", "thumb");
     let k2 = DiskLruCache::build_key("bucket-a", "img.png", "etag-2", "thumb");
