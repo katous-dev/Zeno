@@ -29,6 +29,9 @@ export async function runSeed(): Promise<void> {
         maxBuckets: 3,
         maxAccessKeys: 2,
         maxFileSizeBytes: 100 * MIB,
+        allowVideoHls: false,
+        maxVideoTranscodeBytes: null,
+        maxVideoDurationSec: null,
         isActive: true,
       })
       .onConflictDoUpdate({
@@ -39,6 +42,9 @@ export async function runSeed(): Promise<void> {
           maxBuckets: 3,
           maxAccessKeys: 2,
           maxFileSizeBytes: 100 * MIB,
+          allowVideoHls: false,
+          maxVideoTranscodeBytes: null,
+          maxVideoDurationSec: null,
           isActive: true,
           updatedAt: new Date(),
         },
@@ -53,6 +59,9 @@ export async function runSeed(): Promise<void> {
         maxBuckets: 20,
         maxAccessKeys: 10,
         maxFileSizeBytes: 5 * GIB,
+        allowVideoHls: true,
+        maxVideoTranscodeBytes: GIB,
+        maxVideoDurationSec: 1800,
         isActive: true,
       })
       .onConflictDoUpdate({
@@ -63,6 +72,9 @@ export async function runSeed(): Promise<void> {
           maxBuckets: 20,
           maxAccessKeys: 10,
           maxFileSizeBytes: 5 * GIB,
+          allowVideoHls: true,
+          maxVideoTranscodeBytes: GIB,
+          maxVideoDurationSec: 1800,
           isActive: true,
           updatedAt: new Date(),
         },

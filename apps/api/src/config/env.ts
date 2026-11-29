@@ -6,6 +6,9 @@ import { z } from 'zod';
 const DEV_JWT_FALLBACK = 'dev-only-jwt-access-secret-at-least-32-chars';
 const DEV_SUPER_ADMIN_PASSWORD = 'ChangeMe123!';
 const DEV_RUSTFS_SECRET_KEY = 'rustfsadmin';
+const DEV_MEDIA_SECRET_ENCRYPTION_KEY = 'dev-only-media-secret-encryption-key-32c';
+const DEV_MEDIA_CDN_HMAC_SECRET = 'dev-only-media-cdn-hmac-secret-32chars';
+const DEV_MEDIA_INTERNAL_WEBHOOK_SECRET = 'dev-only-media-internal-webhook-32c';
 
 export const envSchema = z
   .object({
@@ -31,6 +34,12 @@ export const envSchema = z
     SMTP_HOST: z.string().min(1).default('127.0.0.1'),
     SMTP_PORT: z.coerce.number().int().positive().default(1025),
     RESEND_API_KEY: z.string().optional().default(''),
+    CDN_PUBLIC_ENDPOINT: z.string().url().default('http://localhost:8080'),
+    MEDIA_DERIVED_BUCKET: z.string().min(3).max(63).default('zeno-media-derived'),
+    MEDIA_SECRET_ENCRYPTION_KEY: z.string().min(32).default(DEV_MEDIA_SECRET_ENCRYPTION_KEY),
+    MEDIA_CDN_HMAC_SECRET: z.string().min(32).default(DEV_MEDIA_CDN_HMAC_SECRET),
+    MEDIA_INTERNAL_WEBHOOK_SECRET: z.string().min(32).default(DEV_MEDIA_INTERNAL_WEBHOOK_SECRET),
+    MEDIA_CACHE_MAX_BYTES: z.coerce.number().int().nonnegative().default(1073741824),
   })
   .superRefine((val, ctx) => {
     if (val.NODE_ENV !== 'production') {
@@ -71,6 +80,32 @@ export const envSchema = z
         path: ['RUSTFS_SECRET_KEY'],
         message: 'RUSTFS_SECRET_KEY must not use development or placeholder values in production',
       });
+    }
+    const mediaProductionSecrets = [
+      {
+        key: 'MEDIA_SECRET_ENCRYPTION_KEY' as const,
+        value: val.MEDIA_SECRET_ENCRYPTION_KEY,
+        devDefault: DEV_MEDIA_SECRET_ENCRYPTION_KEY,
+      },
+      {
+        key: 'MEDIA_CDN_HMAC_SECRET' as const,
+        value: val.MEDIA_CDN_HMAC_SECRET,
+        devDefault: DEV_MEDIA_CDN_HMAC_SECRET,
+      },
+      {
+        key: 'MEDIA_INTERNAL_WEBHOOK_SECRET' as const,
+        value: val.MEDIA_INTERNAL_WEBHOOK_SECRET,
+        devDefault: DEV_MEDIA_INTERNAL_WEBHOOK_SECRET,
+      },
+    ];
+    for (const secret of mediaProductionSecrets) {
+      if (secret.value === secret.devDefault || /replace-with-/i.test(secret.value)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [secret.key],
+          message: `${secret.key} must not use development or placeholder values in production`,
+        });
+      }
     }
   });
 

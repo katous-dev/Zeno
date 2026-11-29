@@ -14,6 +14,9 @@ export const PINO_REDACT_PATHS = [
   '*.secretKey',
   '*.secretAccessKey',
   '*.refreshToken',
+  '*.webhookSecret',
+  '*.webhookSecretEncrypted',
+  '*.apiKey',
 ];
 
 export const TRUSTED_PROXY_CIDRS = [

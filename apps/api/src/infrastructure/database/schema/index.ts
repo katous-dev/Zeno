@@ -5,3 +5,4 @@ export * from './auth';
 export * from './buckets';
 export * from './access-keys';
 export * from './audit-logs';
+export * from './media';

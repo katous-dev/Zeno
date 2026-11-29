@@ -384,6 +384,9 @@ describe('Fastify Pino redaction, GlobalExceptionFilter & RedisService', () => {
       JWT_ACCESS_SECRET: 'prod-jwt-secret-key-with-at-least-32-characters',
       SUPER_ADMIN_PASSWORD: 'StrongProdPassword!99',
       RUSTFS_SECRET_KEY: 'prod-rustfs-secret-key',
+      MEDIA_SECRET_ENCRYPTION_KEY: 'prod-media-secret-encryption-key-32-chars-min',
+      MEDIA_CDN_HMAC_SECRET: 'prod-media-cdn-hmac-secret-32-chars-minimum',
+      MEDIA_INTERNAL_WEBHOOK_SECRET: 'prod-media-internal-webhook-secret-32-chars',
     });
     expect(validProd.NODE_ENV).toBe('production');
   });

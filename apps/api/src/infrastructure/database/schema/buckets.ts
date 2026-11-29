@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   index,
+  jsonb,
   pgTable,
   timestamp,
   uniqueIndex,
@@ -27,6 +28,10 @@ export const buckets = pgTable(
     usageSyncedAt: timestamp('usage_synced_at', { withTimezone: true }),
     isPublicRead: boolean('is_public_read').notNull().default(false),
     publicAccessBlock: boolean('public_access_block').notNull().default(true),
+    autoTranscodeVideo: boolean('auto_transcode_video').notNull().default(false),
+    uploadCorsOrigins: jsonb('upload_cors_origins').$type<string[]>().notNull().default([]),
+    cdnCorsOrigins: jsonb('cdn_cors_origins').$type<string[]>().notNull().default(['*']),
+    cdnEnabled: boolean('cdn_enabled').notNull().default(true),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
