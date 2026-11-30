@@ -593,6 +593,13 @@ export class ObjectsService {
 			}
 		}
 
+		if (enqueuedAssetId === null) {
+			await this.mediaLifecycle.cleanupActiveAssetsForKey(
+				bucket.id,
+				session.key,
+			);
+		}
+
 		await recordMultipartAudit();
 
 		return {
@@ -697,6 +704,13 @@ export class ObjectsService {
 					throw err;
 				}
 			}
+		}
+
+		if (assetId === null) {
+			await this.mediaLifecycle.cleanupActiveAssetsForKey(
+				bucket.id,
+				input.key,
+			);
 		}
 
 		await recordPutCompleteAudit();

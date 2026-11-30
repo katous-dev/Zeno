@@ -1084,6 +1084,20 @@ describe('Task 12: Virtualized Object Browser, SideSheet Inspector & Upload Queu
       key: 'secret-photo.png',
     });
 
+    // Changing signedImagePreset clears previously generated signedCdnResult
+    const presetSelect = screen.getByLabelText(/Biến đổi ảnh/i);
+    await act(async () => {
+      fireEvent.click(presetSelect);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('option', { name: /Thumbnail 200x200 WebP/i }));
+    });
+    expect(
+      screen.queryByText(
+        `https://cdn.rustfs.example.com/s/sig123/1999999999/ops/${privateBucket.rustfsBucketName}/secret-photo.png`,
+      ),
+    ).toBeNull();
+
     // Switch to private ready HLS video -> must NOT expose unsigned /v/... URL
     await act(async () => {
       fireEvent.click(screen.getByText('private-video.mp4'));

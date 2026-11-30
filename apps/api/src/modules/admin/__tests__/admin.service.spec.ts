@@ -34,6 +34,7 @@ import {
 	authSessions,
 	authTokens,
 	buckets,
+	mediaAssets,
 	plans,
 	users,
 } from '../../../infrastructure/database/schema';
@@ -86,6 +87,9 @@ describe('AdminModule, 3-Layer Suspend, Quota Downgrade & Housekeeping Cron', ()
 		maxBuckets?: number;
 		maxAccessKeys?: number;
 		maxFileSizeBytes?: number;
+		allowVideoHls?: boolean;
+		maxVideoTranscodeBytes?: number | null;
+		maxVideoDurationSec?: number | null;
 		isActive?: boolean;
 	}) {
 		const suffix = randomBytes(4).toString('hex');
@@ -98,6 +102,9 @@ describe('AdminModule, 3-Layer Suspend, Quota Downgrade & Housekeeping Cron', ()
 				maxBuckets: overrides?.maxBuckets ?? 5,
 				maxAccessKeys: overrides?.maxAccessKeys ?? 5,
 				maxFileSizeBytes: overrides?.maxFileSizeBytes ?? 1 * GiB,
+				allowVideoHls: overrides?.allowVideoHls ?? false,
+				maxVideoTranscodeBytes: overrides?.maxVideoTranscodeBytes ?? null,
+				maxVideoDurationSec: overrides?.maxVideoDurationSec ?? null,
 				isActive: overrides?.isActive ?? true,
 			})
 			.returning();
@@ -1420,5 +1427,112 @@ describe('AdminModule, 3-Layer Suspend, Quota Downgrade & Housekeeping Cron', ()
 		const recB2After = await db.query.buckets.findFirst({ where: eq(buckets.id, recB2.id) });
 		expect(recB1After?.quotaBytes).toBe(40 * GiB);
 		expect(recB2After?.quotaBytes).toBe(30 * GiB);
+	});
+
+	it('includes non-deleted media_assets.derivedBytes in updateTenantQuota, maps video plan fields in listPlans, and invalidates media:meta:bucket:* cache on suspend/unsuspend', async () => {
+		const videoPlan = await createTestPlan({
+			maxStorageBytes: 10 * GiB,
+			allowVideoHls: true,
+			maxVideoTranscodeBytes: 2 * GiB,
+			maxVideoDurationSec: 600,
+		});
+		const superAdmin = await createTestUser(videoPlan.id, { role: 'super_admin' });
+		const tenant = await createTestUser(videoPlan.id, {
+			status: 'active',
+			iamProvisioned: false,
+		});
+
+		// 1. listPlans maps allowVideoHls, maxVideoTranscodeBytes, maxVideoDurationSec
+		const listedPlans = await adminService.listPlans();
+		const mappedVideoPlan = listedPlans.find((p) => p.id === videoPlan.id);
+		expect(mappedVideoPlan).toMatchObject({
+			allowVideoHls: true,
+			maxVideoTranscodeBytes: 2 * GiB,
+			maxVideoDurationSec: 600,
+		});
+
+		// 2. updateTenantQuota sums non-deleted derivedBytes alongside bucket usedBytesCached
+		const [bkt] = await db
+			.insert(buckets)
+			.values({
+				userId: tenant.id,
+				displayName: 'derived-quota-bkt',
+				rustfsBucketName: `${tenant.bucketPrefix}derived-quota-bkt`,
+				quotaBytes: 10 * GiB,
+				usedBytesCached: 4 * GiB,
+				objectCountCached: 2,
+				isPublicRead: true,
+				publicAccessBlock: false,
+			})
+			.returning();
+		if (!bkt) {
+			throw new Error('Failed to seed bucket');
+		}
+
+		await db.insert(mediaAssets).values([
+			{
+				userId: tenant.id,
+				bucketId: bkt.id,
+				objectKey: 'videos/active.mp4',
+				kind: 'video',
+				sourceSizeBytes: 1024,
+				derivedBucket: 'zeno-media-derived',
+				derivedPrefix: `${tenant.id}/${bkt.id}/active/`,
+				derivedBytes: 8 * GiB,
+				hlsStatus: 'ready',
+			},
+			{
+				userId: tenant.id,
+				bucketId: bkt.id,
+				objectKey: 'videos/deleted.mp4',
+				kind: 'video',
+				sourceSizeBytes: 1024,
+				derivedBucket: 'zeno-media-derived',
+				derivedPrefix: `${tenant.id}/${bkt.id}/deleted/`,
+				derivedBytes: 20 * GiB,
+				hlsStatus: 'ready',
+				deletedAt: new Date(),
+			},
+		]);
+
+		vi.spyOn(rustfsAdmin, 'getBucketUsage').mockResolvedValue({
+			usedBytes: 4 * GiB,
+			objectCount: 2,
+		});
+		vi.spyOn(rustfsAdmin, 'setBucketHardQuota').mockResolvedValue(undefined);
+
+		// bucketUsed (4 GiB) <= limit (10 GiB), but bucketUsed + active derivedBytes (4 + 8 = 12 GiB) > 10 GiB
+		const updatedSummary = await adminService.updateTenantQuota(
+			superAdmin.id,
+			tenant.id,
+			{ customStorageBytes: 10 * GiB },
+		);
+		expect(updatedSummary.isOverQuota).toBe(true);
+
+		// 3. suspendTenant & unsuspendTenant invalidate media:meta:bucket:* cache
+		vi.restoreAllMocks();
+		vi.spyOn(rustfsS3, 'setPublicReadPolicy').mockResolvedValue(undefined);
+
+		const metaCacheKey = `media:meta:bucket:${bkt.rustfsBucketName}`;
+		createdRedisKeys.push(metaCacheKey);
+		await redis.setBucketMediaMetaCache(
+			bkt.rustfsBucketName,
+			JSON.stringify({ userSuspended: false }),
+		);
+		const invalidateSpy = vi.spyOn(redis, 'invalidateBucketMediaMetaCache');
+		createdRedisKeys.push(`jwt:bl:${tenant.id}`);
+
+		await adminService.suspendTenant(superAdmin.id, tenant.id);
+		expect(invalidateSpy).toHaveBeenCalledWith(bkt.rustfsBucketName);
+		expect(await redis.get(metaCacheKey)).toBeNull();
+
+		invalidateSpy.mockClear();
+		await redis.setBucketMediaMetaCache(
+			bkt.rustfsBucketName,
+			JSON.stringify({ userSuspended: true }),
+		);
+		await adminService.unsuspendTenant(superAdmin.id, tenant.id);
+		expect(invalidateSpy).toHaveBeenCalledWith(bkt.rustfsBucketName);
+		expect(await redis.get(metaCacheKey)).toBeNull();
 	});
 });

@@ -440,3 +440,80 @@ async fn post_job_completion_sends_exact_path_secret_header_and_json_body() {
         "hls/720p/index.m3u8"
     );
 }
+
+#[tokio::test]
+async fn post_job_completion_retries_transient_502_and_fails_immediately_on_400() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    // 1. Returns 502 twice then 200 OK -> retries and succeeds
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_srv = Arc::clone(&attempts);
+
+    let server_task = tokio::spawn(async move {
+        for i in 0..3 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let _ = socket.read(&mut buf).await;
+            attempts_srv.fetch_add(1, Ordering::SeqCst);
+            if i < 2 {
+                let _ = socket
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 11\r\n\r\nbad gateway")
+                    .await;
+            } else {
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
+                    .await;
+            }
+        }
+    });
+
+    let job_id = Uuid::new_v4();
+    let payload = build_failed_payload("transient retry check");
+    let http = reqwest::Client::new();
+    post_job_completion(
+        &http,
+        &format!("http://{addr}"),
+        "super-secret-internal-key",
+        job_id,
+        &payload,
+    )
+    .await
+    .expect("post_job_completion should succeed on 3rd attempt after two 502 responses");
+    server_task.await.unwrap();
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+    // 2. Non-retryable 400 fails immediately without retries
+    let listener_400 = TcpListener::bind("127.0.0.1:0").await.expect("bind 400");
+    let addr_400 = listener_400.local_addr().unwrap();
+    let attempts_400 = Arc::new(AtomicUsize::new(0));
+    let attempts_400_srv = Arc::clone(&attempts_400);
+
+    let server_400_task = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener_400.accept().await {
+            let mut buf = vec![0u8; 8192];
+            let _ = socket.read(&mut buf).await;
+            attempts_400_srv.fetch_add(1, Ordering::SeqCst);
+            let _ = socket
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 11\r\n\r\nbad payload")
+                .await;
+        }
+    });
+
+    let err = post_job_completion(
+        &http,
+        &format!("http://{addr_400}"),
+        "super-secret-internal-key",
+        job_id,
+        &payload,
+    )
+    .await
+    .expect_err("400 must fail immediately");
+    assert!(err.to_string().contains("400"));
+    assert_eq!(attempts_400.load(Ordering::SeqCst), 1);
+    server_400_task.abort();
+}

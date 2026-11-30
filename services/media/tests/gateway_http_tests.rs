@@ -989,3 +989,89 @@ async fn per_bucket_cors_allowlist_echoes_matching_origin_and_rejects_disallowed
 
     handle.abort();
 }
+
+struct FailingMetadataRepo;
+
+#[async_trait]
+impl MetadataLookup for FailingMetadataRepo {
+    async fn get_bucket_meta(
+        &self,
+        _rustfs_bucket_name: &str,
+    ) -> Result<Option<BucketAccessMeta>, MediaError> {
+        Err(MediaError::Internal(
+            "postgres sqlx error: password authentication failed for user zeno_secret_user".into(),
+        ))
+    }
+
+    async fn get_asset_video_meta(
+        &self,
+        _asset_id: &str,
+    ) -> Result<Option<AssetVideoMeta>, MediaError> {
+        Err(MediaError::Internal(
+            "SELECT * FROM media_assets WHERE secret_col = 'leak'".into(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn gateway_sanitizes_internal_and_s3_5xx_error_responses() {
+    // 1. S3 500 returning raw XML must NOT leak XML/secret fields in JSON response body
+    let (s3_url, _, handle) = start_mock_s3_server(Arc::new(|_| {
+        (
+            500,
+            vec![("Content-Type".into(), "application/xml".into())],
+            b"<Error><Code>InternalError</Code><Message>secret_bucket_disk_path=/var/lib/rustfs/vol1</Message></Error>".to_vec(),
+        )
+    }))
+    .await;
+    let cfg = test_config(s3_url);
+    let s3 = S3Client::from_app_config(&cfg).expect("s3");
+    let (buckets, assets, _, _, _) = build_test_fixture();
+    let app_s3_err = build_router(Arc::new(GatewayState::new(
+        cfg.clone(),
+        s3.clone(),
+        Arc::new(MockMetadataRepo { buckets, assets }),
+    )));
+
+    let resp_s3 = app_s3_err
+        .oneshot(
+            Request::builder()
+                .uri("/p/md/u1-pub-assets/photo.png")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, _, body) = read_body_bytes(resp_s3).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let body_text = String::from_utf8(body).unwrap();
+    assert!(!body_text.contains("<Error>"));
+    assert!(!body_text.contains("secret_bucket_disk_path"));
+    let parsed: serde_json::Value = serde_json::from_str(&body_text).unwrap();
+    assert_eq!(parsed["error"], "Upstream storage error");
+
+    // 2. MetadataLookup Internal (PostgreSQL) error must NOT leak SQL/credentials
+    let app_db_err = build_router(Arc::new(GatewayState::new(
+        cfg,
+        s3,
+        Arc::new(FailingMetadataRepo),
+    )));
+    let resp_db = app_db_err
+        .oneshot(
+            Request::builder()
+                .uri("/p/md/u1-pub-assets/photo.png")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, _, body) = read_body_bytes(resp_db).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let body_text = String::from_utf8(body).unwrap();
+    assert!(!body_text.contains("postgres"));
+    assert!(!body_text.contains("zeno_secret_user"));
+    let parsed: serde_json::Value = serde_json::from_str(&body_text).unwrap();
+    assert_eq!(parsed["error"], "Internal server error");
+
+    handle.abort();
+}

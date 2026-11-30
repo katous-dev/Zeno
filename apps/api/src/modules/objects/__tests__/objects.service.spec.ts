@@ -1376,4 +1376,149 @@ describe('ObjectsModule, Virtual Folders & Multipart Last-Part Size Enforcement'
 			`${proUser.id}/${proBucket.id}/keep-asset/`,
 		);
 	});
+
+	it('soft-deletes stale ready media_assets and cleans derived prefixes when dashboard completePut or completeMultipart overwrites without transcoding', async () => {
+		const proPlan = await createTestPlan({
+			maxStorageBytes: 100 * MiB,
+			maxFileSizeBytes: 50 * MiB,
+			allowVideoHls: true,
+			maxVideoTranscodeBytes: 50 * MiB,
+		});
+		const user = await createTestUser(proPlan.id);
+		const headers = makeBearerHeader(user);
+		const bucket = await insertDbBucketRow(user, 'overwrite-cleanup-bkt', 80 * MiB);
+		await db
+			.update(buckets)
+			.set({ autoTranscodeVideo: false })
+			.where(eq(buckets.id, bucket.id));
+
+		// 1. Overwriting a ready video key via completePut with a non-video (.png) or in autoTranscodeVideo=false bucket
+		const [readyAsset1] = await db
+			.insert(mediaAssets)
+			.values({
+				userId: user.id,
+				bucketId: bucket.id,
+				objectKey: 'media/hero.mp4',
+				kind: 'video',
+				sourceSizeBytes: 4 * MiB,
+				derivedBucket: env.MEDIA_DERIVED_BUCKET,
+				derivedPrefix: `${user.id}/${bucket.id}/stale-put-asset/`,
+				derivedBytes: 2 * MiB,
+				hlsStatus: 'ready',
+			})
+			.returning();
+		if (!readyAsset1) {
+			throw new Error('Failed to seed readyAsset1');
+		}
+		const [pendingJob1] = await db
+			.insert(mediaJobs)
+			.values({
+				assetId: readyAsset1.id,
+				userId: user.id,
+				bucketId: bucket.id,
+				jobType: 'video_hls',
+				status: 'processing',
+			})
+			.returning();
+		if (!pendingJob1) {
+			throw new Error('Failed to seed pendingJob1');
+		}
+
+		vi.spyOn(rustfsS3, 'headObject').mockResolvedValueOnce({
+			sizeBytes: 2048,
+			etag: 'etag-png-overwrite',
+			contentType: 'image/png',
+		});
+		const deletePrefixSpy = vi
+			.spyOn(rustfsS3, 'deleteObjectsByPrefix')
+			.mockResolvedValue(4);
+
+		const putRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${bucket.id}/objects/complete-put`,
+			headers,
+			payload: { key: 'media/hero.mp4' },
+		});
+		expect(putRes.statusCode).toBe(200);
+		expect(putRes.json()).toMatchObject({
+			ok: true,
+			key: 'media/hero.mp4',
+			assetId: null,
+			jobId: null,
+		});
+
+		const asset1After = await db.query.mediaAssets.findFirst({
+			where: eq(mediaAssets.id, readyAsset1.id),
+		});
+		const job1After = await db.query.mediaJobs.findFirst({
+			where: eq(mediaJobs.id, pendingJob1.id),
+		});
+		expect(asset1After?.supersededAt).toBeInstanceOf(Date);
+		expect(asset1After?.deletedAt).toBeInstanceOf(Date);
+		expect(job1After?.status).toBe('cancelled');
+		expect(deletePrefixSpy).toHaveBeenCalledWith(
+			env.MEDIA_DERIVED_BUCKET,
+			`${user.id}/${bucket.id}/stale-put-asset/`,
+		);
+
+		// 2. Overwriting a ready video key via completeMultipart in autoTranscodeVideo=false bucket also cleans stale asset
+		const [readyAsset2] = await db
+			.insert(mediaAssets)
+			.values({
+				userId: user.id,
+				bucketId: bucket.id,
+				objectKey: 'media/large.mp4',
+				kind: 'video',
+				sourceSizeBytes: 10 * MiB,
+				derivedBucket: env.MEDIA_DERIVED_BUCKET,
+				derivedPrefix: `${user.id}/${bucket.id}/stale-mpu-asset/`,
+				derivedBytes: 5 * MiB,
+				hlsStatus: 'ready',
+			})
+			.returning();
+		if (!readyAsset2) {
+			throw new Error('Failed to seed readyAsset2');
+		}
+
+		vi.spyOn(rustfsS3, 'initMultipart').mockResolvedValueOnce({ uploadId: 'mpu-overwrite-1' });
+		vi.spyOn(rustfsS3, 'completeMultipart').mockResolvedValueOnce({ etag: '"mpu-ow-etag"' });
+		createdRedisKeys.push('mpu:mpu-overwrite-1');
+		deletePrefixSpy.mockClear();
+
+		const initMpu = await objectsService.initMultipart(user.id, bucket.id, {
+			key: 'media/large.mp4',
+			contentType: 'video/mp4',
+			declaredSize: 10 * MiB,
+		});
+
+		const mpuRes = await app.inject({
+			method: 'POST',
+			url: `/api/buckets/${bucket.id}/objects/multipart/complete`,
+			headers,
+			payload: {
+				uploadId: initMpu.uploadId,
+				parts: [
+					{ partNumber: 1, etag: '"p1"' },
+					{ partNumber: 2, etag: '"p2"' },
+				],
+			},
+		});
+		expect(mpuRes.statusCode).toBe(200);
+		expect(mpuRes.json()).toMatchObject({
+			ok: true,
+			key: 'media/large.mp4',
+			assetId: null,
+			jobId: null,
+		});
+
+		const asset2After = await db.query.mediaAssets.findFirst({
+			where: eq(mediaAssets.id, readyAsset2.id),
+		});
+		expect(asset2After?.supersededAt).toBeInstanceOf(Date);
+		expect(asset2After?.deletedAt).toBeInstanceOf(Date);
+		expect(deletePrefixSpy).toHaveBeenCalledWith(
+			env.MEDIA_DERIVED_BUCKET,
+			`${user.id}/${bucket.id}/stale-mpu-asset/`,
+		);
+	});
 });

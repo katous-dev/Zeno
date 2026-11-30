@@ -41,7 +41,10 @@ import { RustfsModule } from '../../../infrastructure/rustfs/rustfs.module';
 import { buildFastifyAdapter, configureFastifyApp } from '../../../main';
 import { AuditLogsModule } from '../../audit-logs/audit-logs.module';
 import { BucketsModule } from '../../buckets/buckets.module';
-import { MEDIA_JOBS_NOTIFY_KEY } from '../media-lifecycle.service';
+import {
+	MEDIA_JOBS_NOTIFY_KEY,
+	MediaLifecycleService,
+} from '../media-lifecycle.service';
 import { MediaKeysService } from '../media-keys.service';
 import { MediaSigningService } from '../media-signing.service';
 import { MediaUploadsService } from '../media-uploads.service';
@@ -57,6 +60,7 @@ describe('MediaModule — Encryption, Keys, Guards, Direct Uploads, Signing & We
 	let redis: RedisService;
 	let rustfsS3: RustfsS3Service;
 	let mediaKeysService: MediaKeysService;
+	let mediaLifecycleService: MediaLifecycleService;
 	let mediaUploadsService: MediaUploadsService;
 	let mediaSigningService: MediaSigningService;
 	let mediaWebhooksService: MediaWebhooksService;
@@ -218,6 +222,9 @@ describe('MediaModule — Encryption, Keys, Guards, Direct Uploads, Signing & We
 		redis = moduleRef.get<RedisService>(RedisService);
 		rustfsS3 = moduleRef.get<RustfsS3Service>(RustfsS3Service);
 		mediaKeysService = moduleRef.get<MediaKeysService>(MediaKeysService);
+		mediaLifecycleService = moduleRef.get<MediaLifecycleService>(
+			MediaLifecycleService,
+		);
 		mediaUploadsService = moduleRef.get<MediaUploadsService>(MediaUploadsService);
 		mediaSigningService = moduleRef.get<MediaSigningService>(MediaSigningService);
 		mediaWebhooksService =
@@ -428,6 +435,35 @@ describe('MediaModule — Encryption, Keys, Guards, Direct Uploads, Signing & We
 				payload: { status: 'completed' },
 			});
 			expect(validSecretRes.statusCode).toBe(404);
+		});
+
+		it('prefers active key with non-null lastUsedAt over newer unused active key in getActiveWebhookSigningSecret', async () => {
+			const plan = await createTestPlan();
+			const user = await createTestUser(plan.id);
+			const bucket = await createTestBucket(user);
+
+			const usedKey = await mediaKeysService.createKey(user.id, {
+				name: 'Used Key',
+				bucketId: bucket.id,
+				scopes: ['upload'],
+			});
+			await mediaKeysService.authenticateApiKey(usedKey.apiKey);
+
+			// Create a newer key with lastUsedAt = null
+			await new Promise((r) => setTimeout(r, 15));
+			const unusedNewerKey = await mediaKeysService.createKey(user.id, {
+				name: 'Newer Unused Key',
+				bucketId: bucket.id,
+				scopes: ['upload'],
+			});
+			expect(unusedNewerKey.key.lastUsedAt).toBeNull();
+
+			const resolvedSecret =
+				await mediaKeysService.getActiveWebhookSigningSecret(
+					user.id,
+					bucket.id,
+				);
+			expect(resolvedSecret).toBe(usedKey.webhookSecret);
 		});
 	});
 
@@ -978,6 +1014,14 @@ describe('MediaModule — Encryption, Keys, Guards, Direct Uploads, Signing & We
 			).rejects.toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
 
 			await expect(
+				mediaWebhooksService.validateWebhookUrl('http://localhost./hook', false),
+			).rejects.toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
+
+			await expect(
+				mediaWebhooksService.validateWebhookUrl('http://svc.local./hook', false),
+			).rejects.toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
+
+			await expect(
 				mediaWebhooksService.validateWebhookUrl(
 					'http://hooks.example.com/hook',
 					true,
@@ -1147,16 +1191,17 @@ describe('MediaModule — Encryption, Keys, Guards, Direct Uploads, Signing & We
 			});
 			expect(completeRes.statusCode).toBe(200);
 			const completeBody = completeRes.json();
+			expect(completeBody.asset.id).toBe(initBody.assetId);
 			expect(completeBody.asset.objectKey).toBe('avatars/user.webp');
 
-			// Get asset via v1 API key
+			// Get asset via v1 API key using initBody.assetId directly
 			const getAssetRes = await app.inject({
 				method: 'GET',
-				url: `/api/v1/media/assets/${completeBody.asset.id}`,
+				url: `/api/v1/media/assets/${initBody.assetId}`,
 				headers: apiHeaders,
 			});
 			expect(getAssetRes.statusCode).toBe(200);
-			expect(getAssetRes.json().id).toBe(completeBody.asset.id);
+			expect(getAssetRes.json().id).toBe(initBody.assetId);
 
 			// Sign URL via v1 API key & Dashboard JWT
 			const signV1Res = await app.inject({
@@ -1212,6 +1257,52 @@ describe('MediaModule — Encryption, Keys, Guards, Direct Uploads, Signing & We
 			});
 			expect(revokeRes.statusCode).toBe(200);
 			expect(revokeRes.json()).toEqual({ ok: true });
+		});
+
+		it('keeps upload session retryable on transient enqueue failure and preserves init.assetId on retry', async () => {
+			const plan = await createTestPlan();
+			const user = await createTestUser(plan.id);
+			const bucket = await createTestBucket(user);
+
+			vi.spyOn(rustfsS3, 'signPutObject').mockResolvedValue({
+				url: 'https://s3.test.local/put-retry',
+				expiresInSec: 900,
+			});
+			vi.spyOn(rustfsS3, 'headObject').mockResolvedValue({
+				sizeBytes: 2048,
+				etag: 'etag-retry-1',
+				contentType: 'image/png',
+			});
+
+			const init = await mediaUploadsService.initUpload(user.id, bucket.id, {
+				bucketId: bucket.id,
+				key: 'avatars/retry.png',
+				declaredSize: 2048,
+				contentType: 'image/png',
+			});
+			const sessionKey = `media:upload:${init.assetId}`;
+			createdRedisKeys.push(sessionKey);
+
+			const enqueueSpy = vi
+				.spyOn(mediaLifecycleService, 'enqueueVideoAssetAndJob')
+				.mockRejectedValueOnce(new Error('Simulated transient DB error'));
+
+			await expect(
+				mediaUploadsService.completeUpload(user.id, bucket.id, init.assetId, {}),
+			).rejects.toThrow('Simulated transient DB error');
+
+			// Session key must remain intact in Redis for retry
+			expect(await redis.get(sessionKey)).not.toBeNull();
+
+			enqueueSpy.mockRestore();
+			const retried = await mediaUploadsService.completeUpload(
+				user.id,
+				bucket.id,
+				init.assetId,
+				{},
+			);
+			expect(retried.asset.id).toBe(init.assetId);
+			expect(await redis.get(sessionKey)).toBeNull();
 		});
 	});
 });

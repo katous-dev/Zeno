@@ -658,7 +658,11 @@ export function ObjectInspector({
                         { value: 'md', label: 'Medium 960w WebP' },
                         { value: 'lg', label: 'Large 1600w WebP' },
                       ]}
-                      onValueChange={(next) => setSignedImagePreset(next)}
+                      onValueChange={(next) => {
+                        setSignedImagePreset(next);
+                        setSignedCdnResult(null);
+                        setSignCdnError(null);
+                      }}
                       searchable={false}
                       size="sm"
                       className="w-full"

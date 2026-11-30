@@ -8,7 +8,7 @@ import {
 	type RotateMediaWebhookSecretResponseDto,
 	createMediaApiKeySchema,
 } from '@rustfs-cloud/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { decryptSecret, encryptSecret } from '../../common/crypto/aes-gcm';
 import { AppError } from '../../common/errors/app.error';
 import { ENV_CONFIG, type EnvConfig } from '../../config/env';
@@ -354,7 +354,10 @@ export class MediaKeysService {
 					eq(mediaApiKeys.status, 'active'),
 				),
 			)
-			.orderBy(desc(mediaApiKeys.lastUsedAt), desc(mediaApiKeys.createdAt));
+			.orderBy(
+				sql`${mediaApiKeys.lastUsedAt} DESC NULLS LAST`,
+				desc(mediaApiKeys.createdAt),
+			);
 
 		const matchedKey =
 			activeKeys.find((k) => k.bucketId === bucketId) ??

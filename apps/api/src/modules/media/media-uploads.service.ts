@@ -13,7 +13,7 @@ import {
 	completeMediaUploadSchema,
 	initMediaUploadSchema,
 } from '@rustfs-cloud/shared';
-import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { AppError } from '../../common/errors/app.error';
 import { ENV_CONFIG, type EnvConfig } from '../../config/env';
@@ -34,7 +34,6 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { BucketsService, type RequestMeta } from '../buckets/buckets.service';
 import { MediaKeysService } from './media-keys.service';
 import {
-	type DbExecutor,
 	type MediaAssetRow,
 	MediaLifecycleService,
 } from './media-lifecycle.service';
@@ -212,107 +211,6 @@ export class MediaUploadsService {
 				err.code === 'FILE_TOO_LARGE' ||
 				err.code === 'QUOTA_EXCEEDED')
 		);
-	}
-
-	private async softDeleteOlderAssetsInTx(
-		tx: DbExecutor,
-		asset: Pick<MediaAssetRow, 'id' | 'bucketId' | 'objectKey' | 'createdAt'>,
-		now: Date,
-	): Promise<
-		Array<{
-			id: string;
-			derivedBucket: string;
-			derivedPrefix: string;
-		}>
-	> {
-		const priorRows = await tx
-			.select({ id: mediaAssets.id })
-			.from(mediaAssets)
-			.where(
-				and(
-					eq(mediaAssets.bucketId, asset.bucketId),
-					eq(mediaAssets.objectKey, asset.objectKey),
-					isNull(mediaAssets.deletedAt),
-					or(
-						lt(mediaAssets.createdAt, asset.createdAt),
-						and(
-							eq(mediaAssets.createdAt, asset.createdAt),
-							lt(mediaAssets.id, asset.id),
-						),
-					),
-				),
-			);
-
-		if (priorRows.length === 0) {
-			return [];
-		}
-
-		const priorIds = priorRows.map((item) => item.id);
-		await tx
-			.update(mediaJobs)
-			.set({
-				status: 'cancelled',
-				finishedAt: now,
-			})
-			.where(
-				and(
-					inArray(mediaJobs.assetId, priorIds),
-					inArray(mediaJobs.status, ['pending', 'processing']),
-				),
-			);
-
-		return tx
-			.update(mediaAssets)
-			.set({
-				supersededAt: sql`COALESCE(${mediaAssets.supersededAt}, ${now})`,
-				deletedAt: now,
-				updatedAt: now,
-			})
-			.where(
-				and(
-					inArray(mediaAssets.id, priorIds),
-					isNull(mediaAssets.deletedAt),
-				),
-			)
-			.returning({
-				id: mediaAssets.id,
-				derivedBucket: mediaAssets.derivedBucket,
-				derivedPrefix: mediaAssets.derivedPrefix,
-			});
-	}
-
-	private async cleanupSupersededNonTranscodedAssets(
-		asset: Pick<MediaAssetRow, 'id' | 'bucketId' | 'objectKey' | 'createdAt'>,
-	): Promise<void> {
-		const deletedAssets = await this.db.transaction(async (tx) =>
-			this.softDeleteOlderAssetsInTx(tx, asset, new Date()),
-		);
-
-		await this.deleteDerivedPrefixes(deletedAssets);
-	}
-
-	private async deleteDerivedPrefixes(
-		assets: Array<{
-			id: string;
-			derivedBucket: string;
-			derivedPrefix: string;
-		}>,
-	): Promise<void> {
-		for (const asset of assets) {
-			if (!asset.derivedBucket || !asset.derivedPrefix) {
-				continue;
-			}
-			try {
-				await this.rustfsS3.deleteObjectsByPrefix(
-					asset.derivedBucket,
-					asset.derivedPrefix,
-				);
-			} catch (err) {
-				this.logger.warn(
-					`Failed to delete derived objects for asset ${asset.id} (${asset.derivedBucket}/${asset.derivedPrefix}): ${err instanceof Error ? err.message : String(err)}`,
-				);
-			}
-		}
 	}
 
 	async initUpload(
@@ -686,7 +584,6 @@ export class MediaUploadsService {
 			session.rustfsBucketName,
 			session.key,
 		);
-		await this.redis.del(sessionKey);
 
 		const resolvedMime = (head.contentType ?? session.contentType ?? null)?.slice(
 			0,
@@ -708,6 +605,7 @@ export class MediaUploadsService {
 		if (wantsTranscode) {
 			try {
 				const enqueued = await this.mediaLifecycle.enqueueVideoAssetAndJob({
+					assetId: session.assetId,
 					userId,
 					bucketId: bucket.id,
 					objectKey: session.key,
@@ -726,6 +624,7 @@ export class MediaUploadsService {
 						`Skipping passive auto-transcode for bucket ${bucket.id} key "${session.key}": ${err.code} (${err.message})`,
 					);
 					const fallback = await this.mediaLifecycle.enqueueVideoAssetAndJob({
+						assetId: session.assetId,
 						userId,
 						bucketId: bucket.id,
 						objectKey: session.key,
@@ -737,13 +636,18 @@ export class MediaUploadsService {
 						kind: 'video',
 					});
 					resultAsset = fallback.asset;
-					await this.cleanupSupersededNonTranscodedAssets(resultAsset);
+					await this.mediaLifecycle.cleanupActiveAssetsForKey(
+						resultAsset.bucketId,
+						resultAsset.objectKey,
+						resultAsset.id,
+					);
 				} else {
 					throw err;
 				}
 			}
 		} else {
 			const created = await this.mediaLifecycle.enqueueVideoAssetAndJob({
+				assetId: session.assetId,
 				userId,
 				bucketId: bucket.id,
 				objectKey: session.key,
@@ -755,8 +659,14 @@ export class MediaUploadsService {
 				kind: isVideo ? 'video' : 'image',
 			});
 			resultAsset = created.asset;
-			await this.cleanupSupersededNonTranscodedAssets(resultAsset);
+			await this.mediaLifecycle.cleanupActiveAssetsForKey(
+				resultAsset.bucketId,
+				resultAsset.objectKey,
+				resultAsset.id,
+			);
 		}
+
+		await this.redis.del(sessionKey);
 
 		await this.bucketsService.invalidateOverviewCache(userId);
 		await this.auditLogsService.record({
@@ -956,7 +866,7 @@ export class MediaUploadsService {
 					.where(eq(mediaAssets.id, asset.id))
 					.returning();
 
-				const oldAssetsToDelete = await this.softDeleteOlderAssetsInTx(
+				const oldAssetsToDelete = await this.mediaLifecycle.softDeleteOlderAssetsInTx(
 					tx,
 					asset,
 					now,
@@ -1043,7 +953,7 @@ export class MediaUploadsService {
 			};
 		}
 
-		await this.deleteDerivedPrefixes(txResult.oldAssetsToDelete);
+		await this.mediaLifecycle.deleteDerivedPrefixes(txResult.oldAssetsToDelete);
 		await this.bucketsService.invalidateOverviewCache(txResult.userId);
 
 		const asset = txResult.updatedAsset;

@@ -237,6 +237,7 @@ export class MediaWebhooksService {
 		const bareHost = parsed.hostname
 			.replace(/^\[/, '')
 			.replace(/\]$/, '')
+			.replace(/\.+$/, '')
 			.toLowerCase();
 
 		if (
@@ -385,6 +386,7 @@ export class MediaWebhooksService {
 					signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
 				});
 				lastStatusCode = res.status;
+				await res.body?.cancel().catch(() => undefined);
 
 				if (res.ok) {
 					return { delivered: true, attempts: attempt, statusCode: res.status };

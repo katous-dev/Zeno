@@ -222,7 +222,7 @@ export function MediaKeysScreen() {
       )}
 
       <div className="md-card overflow-hidden min-w-0">
-        {authLoading || keysQuery.isLoading ? (
+        {authLoading || keysQuery.isLoading || bucketsQuery.isLoading ? (
           <SkeletonRow count={4} columns={5} />
         ) : (
           <div className="overflow-x-auto">

@@ -19,6 +19,8 @@ const MEDIA_JOBS_NOTIFY_KEY: &str = "media:jobs:notify";
 const REDIS_BRPOP_TIMEOUT_SECS: usize = 5;
 const HEARTBEAT_INTERVAL_SECS: u64 = 30;
 const CALLBACK_ERROR_MAX_CHARS: usize = 4000;
+const CALLBACK_MAX_ATTEMPTS: usize = 5;
+const CALLBACK_BASE_BACKOFF_MS: u64 = 250;
 const MAGIC_PREFIX_BYTES: usize = 512;
 
 /// RAII scratch directory guard that removes the per-job temp directory on drop.
@@ -358,7 +360,8 @@ async fn claim_exhausted_stale_job(
     Ok(row.and_then(|r| r.try_get("id").ok()))
 }
 
-/// Posts the completion or failure result for `job_id` to `apps/api` internal callback endpoint.
+/// Posts the completion or failure result for `job_id` to `apps/api` internal callback endpoint,
+/// retrying transient HTTP 5xx/429 and transport errors with bounded exponential backoff.
 pub async fn post_job_completion(
     http: &reqwest::Client,
     api_internal_url: &str,
@@ -374,24 +377,62 @@ pub async fn post_job_completion(
     let body = serde_json::to_vec(payload)
         .map_err(|e| MediaError::Internal(format!("serialize callback payload failed: {e}")))?;
 
-    let resp = http
-        .post(&url)
-        .header("X-Zeno-Internal-Secret", internal_secret)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .await?;
+    let mut last_err: Option<MediaError> = None;
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(MediaError::Internal(format!(
-            "internal callback POST {url} failed with HTTP {status}: {}",
-            truncate_chars(text.trim(), 500)
-        )));
+    for attempt in 1..=CALLBACK_MAX_ATTEMPTS {
+        match http
+            .post(&url)
+            .header("X-Zeno-Internal-Secret", internal_secret)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.clone())
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => return Ok(()),
+            Ok(resp) => {
+                let status = resp.status();
+                let code = status.as_u16();
+                let text = resp.text().await.unwrap_or_default();
+                let err = MediaError::Internal(format!(
+                    "internal callback POST {url} failed with HTTP {status}: {}",
+                    truncate_chars(text.trim(), 500)
+                ));
+                let retryable = code >= 500 || code == 429;
+                if !retryable || attempt == CALLBACK_MAX_ATTEMPTS {
+                    return Err(err);
+                }
+                tracing::warn!(
+                    %job_id,
+                    attempt,
+                    max_attempts = CALLBACK_MAX_ATTEMPTS,
+                    status = code,
+                    "transient HTTP error posting job completion; retrying"
+                );
+                last_err = Some(err);
+            }
+            Err(req_err) => {
+                let err = MediaError::Http(req_err);
+                if attempt == CALLBACK_MAX_ATTEMPTS {
+                    return Err(err);
+                }
+                tracing::warn!(
+                    %job_id,
+                    attempt,
+                    max_attempts = CALLBACK_MAX_ATTEMPTS,
+                    error = %err,
+                    "transport error posting job completion; retrying"
+                );
+                last_err = Some(err);
+            }
+        }
+
+        let delay_ms = CALLBACK_BASE_BACKOFF_MS.saturating_mul(1u64 << (attempt - 1));
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
     }
 
-    Ok(())
+    Err(last_err.unwrap_or_else(|| {
+        MediaError::Internal(format!("internal callback POST {url} failed after retries"))
+    }))
 }
 
 /// Executes a single claimed transcode job: downloads source video, inspects magic bytes + `ffprobe`,

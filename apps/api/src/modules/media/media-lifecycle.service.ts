@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { type SQL, and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { type SQL, and, eq, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { AppError } from '../../common/errors/app.error';
 import { ENV_CONFIG, type EnvConfig } from '../../config/env';
 import { DRIZZLE_DB, type DrizzleDb } from '../../infrastructure/database/database.module';
@@ -16,6 +16,7 @@ export type MediaJobRow = typeof mediaJobs.$inferSelect;
 export type DbExecutor = Pick<DrizzleDb, 'select' | 'insert' | 'update' | 'delete' | 'query'>;
 
 export interface EnqueueVideoAssetParams {
+  assetId?: string;
   userId: string;
   bucketId: string;
   objectKey: string;
@@ -85,69 +86,10 @@ export class MediaLifecycleService {
     };
   }
 
-  private async softDeleteAndCleanupAssets(
-    assetFilter: SQL,
-    bucketJobCleanupId?: string,
+  async deleteDerivedPrefixes(
+    assets: Array<{ id: string; derivedBucket: string; derivedPrefix: string }>,
   ): Promise<void> {
-    const deletedAssets = await this.db.transaction(async (tx) => {
-      const matched = await tx
-        .select({
-          id: mediaAssets.id,
-        })
-        .from(mediaAssets)
-        .where(and(assetFilter, isNull(mediaAssets.deletedAt)));
-
-      const now = new Date();
-      if (bucketJobCleanupId) {
-        await tx
-          .update(mediaJobs)
-          .set({
-            status: 'cancelled',
-            finishedAt: now,
-          })
-          .where(
-            and(
-              eq(mediaJobs.bucketId, bucketJobCleanupId),
-              inArray(mediaJobs.status, ['pending', 'processing']),
-            ),
-          );
-      }
-
-      if (matched.length === 0) {
-        return [];
-      }
-
-      const matchedIds = matched.map((item) => item.id);
-      if (!bucketJobCleanupId) {
-        await tx
-          .update(mediaJobs)
-          .set({
-            status: 'cancelled',
-            finishedAt: now,
-          })
-          .where(
-            and(
-              inArray(mediaJobs.assetId, matchedIds),
-              inArray(mediaJobs.status, ['pending', 'processing']),
-            ),
-          );
-      }
-
-      return tx
-        .update(mediaAssets)
-        .set({
-          deletedAt: now,
-          updatedAt: now,
-        })
-        .where(and(inArray(mediaAssets.id, matchedIds), isNull(mediaAssets.deletedAt)))
-        .returning({
-          id: mediaAssets.id,
-          derivedBucket: mediaAssets.derivedBucket,
-          derivedPrefix: mediaAssets.derivedPrefix,
-        });
-    });
-
-    for (const asset of deletedAssets) {
+    for (const asset of assets) {
       if (!asset.derivedBucket || !asset.derivedPrefix) {
         continue;
       }
@@ -159,6 +101,112 @@ export class MediaLifecycleService {
         );
       }
     }
+  }
+
+  async softDeleteAssetsInTx(
+    tx: DbExecutor,
+    assetFilter: SQL,
+    now: Date,
+    bucketJobCleanupId?: string,
+  ): Promise<Array<{ id: string; derivedBucket: string; derivedPrefix: string }>> {
+    const matched = await tx
+      .select({
+        id: mediaAssets.id,
+      })
+      .from(mediaAssets)
+      .where(and(assetFilter, isNull(mediaAssets.deletedAt)));
+
+    if (bucketJobCleanupId) {
+      await tx
+        .update(mediaJobs)
+        .set({
+          status: 'cancelled',
+          finishedAt: now,
+        })
+        .where(
+          and(
+            eq(mediaJobs.bucketId, bucketJobCleanupId),
+            inArray(mediaJobs.status, ['pending', 'processing']),
+          ),
+        );
+    }
+
+    if (matched.length === 0) {
+      return [];
+    }
+
+    const matchedIds = matched.map((item) => item.id);
+    if (!bucketJobCleanupId) {
+      await tx
+        .update(mediaJobs)
+        .set({
+          status: 'cancelled',
+          finishedAt: now,
+        })
+        .where(
+          and(
+            inArray(mediaJobs.assetId, matchedIds),
+            inArray(mediaJobs.status, ['pending', 'processing']),
+          ),
+        );
+    }
+
+    return tx
+      .update(mediaAssets)
+      .set({
+        supersededAt: sql`COALESCE(${mediaAssets.supersededAt}, ${now})`,
+        deletedAt: now,
+        updatedAt: now,
+      })
+      .where(and(inArray(mediaAssets.id, matchedIds), isNull(mediaAssets.deletedAt)))
+      .returning({
+        id: mediaAssets.id,
+        derivedBucket: mediaAssets.derivedBucket,
+        derivedPrefix: mediaAssets.derivedPrefix,
+      });
+  }
+
+  async softDeleteOlderAssetsInTx(
+    tx: DbExecutor,
+    asset: Pick<MediaAssetRow, 'id' | 'bucketId' | 'objectKey' | 'createdAt'>,
+    now: Date,
+  ): Promise<Array<{ id: string; derivedBucket: string; derivedPrefix: string }>> {
+    const olderFilter = and(
+      eq(mediaAssets.bucketId, asset.bucketId),
+      eq(mediaAssets.objectKey, asset.objectKey),
+      or(
+        lt(mediaAssets.createdAt, asset.createdAt),
+        and(eq(mediaAssets.createdAt, asset.createdAt), lt(mediaAssets.id, asset.id)),
+      ),
+    ) as SQL;
+
+    return this.softDeleteAssetsInTx(tx, olderFilter, now);
+  }
+
+  private async softDeleteAndCleanupAssets(
+    assetFilter: SQL,
+    bucketJobCleanupId?: string,
+  ): Promise<void> {
+    const deletedAssets = await this.db.transaction(async (tx) =>
+      this.softDeleteAssetsInTx(tx, assetFilter, new Date(), bucketJobCleanupId),
+    );
+
+    await this.deleteDerivedPrefixes(deletedAssets);
+  }
+
+  async cleanupActiveAssetsForKey(
+    bucketId: string,
+    objectKey: string,
+    excludeAssetId?: string,
+  ): Promise<void> {
+    const conditions: SQL[] = [
+      eq(mediaAssets.bucketId, bucketId),
+      eq(mediaAssets.objectKey, objectKey),
+    ];
+    if (excludeAssetId) {
+      conditions.push(ne(mediaAssets.id, excludeAssetId));
+    }
+    await this.softDeleteAndCleanupAssets(and(...conditions) as SQL);
   }
 
   async cleanupDerivedAssetsForBucket(bucketId: string): Promise<void> {
@@ -302,7 +350,16 @@ export class MediaLifecycleService {
           .where(and(inArray(mediaJobs.assetId, priorIds), eq(mediaJobs.status, 'pending')));
       }
 
-      const assetId = randomUUID();
+      let assetId = params.assetId ?? randomUUID();
+      if (params.assetId) {
+        const [existingWithId] = await tx
+          .select({ id: mediaAssets.id })
+          .from(mediaAssets)
+          .where(eq(mediaAssets.id, params.assetId));
+        if (existingWithId) {
+          assetId = randomUUID();
+        }
+      }
       const derivedPrefix = `${params.userId}/${params.bucketId}/${assetId}/`;
       const resolvedKind =
         params.kind ??
@@ -320,7 +377,7 @@ export class MediaLifecycleService {
           kind: resolvedKind,
           sourceSizeBytes: params.sourceSizeBytes,
           sourceEtag: params.sourceEtag,
-          mimeDetected: params.contentType,
+          mimeDetected: params.contentType ? params.contentType.slice(0, 128) : null,
           derivedBucket: this.env.MEDIA_DERIVED_BUCKET,
           derivedPrefix,
           derivedBytes: 0,

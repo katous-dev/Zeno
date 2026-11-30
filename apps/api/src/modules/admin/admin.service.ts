@@ -30,6 +30,7 @@ import {
 import {
 	authSessions,
 	buckets,
+	mediaAssets,
 	plans,
 	users,
 } from '../../infrastructure/database/schema';
@@ -162,6 +163,9 @@ export class AdminService {
 			maxBuckets: row.maxBuckets,
 			maxAccessKeys: row.maxAccessKeys,
 			maxFileSizeBytes: row.maxFileSizeBytes,
+			allowVideoHls: row.allowVideoHls,
+			maxVideoTranscodeBytes: row.maxVideoTranscodeBytes,
+			maxVideoDurationSec: row.maxVideoDurationSec,
 			isActive: row.isActive,
 		}));
 	}
@@ -408,16 +412,11 @@ export class AdminService {
 			}
 
 			const previousStatus = user.status;
-			const publicBuckets = await this.db
+			const activeBuckets = await this.db
 				.select()
 				.from(buckets)
-				.where(
-					and(
-						eq(buckets.userId, user.id),
-						isNull(buckets.deletedAt),
-						eq(buckets.isPublicRead, true),
-					),
-				);
+				.where(and(eq(buckets.userId, user.id), isNull(buckets.deletedAt)));
+			const publicBuckets = activeBuckets.filter((b) => b.isPublicRead);
 
 			const now = new Date();
 
@@ -514,10 +513,22 @@ export class AdminService {
 						.where(eq(users.id, user.id))
 						.catch(() => undefined);
 				}
+				await Promise.all(
+					activeBuckets.map((b) =>
+						this.redis
+							.invalidateBucketMediaMetaCache(b.rustfsBucketName)
+							.catch(() => undefined),
+					),
+				);
 				throw err;
 			}
 
 			await this.redis.del(this.overviewCacheKey(user.id));
+			await Promise.all(
+				activeBuckets.map((b) =>
+					this.redis.invalidateBucketMediaMetaCache(b.rustfsBucketName),
+				),
+			);
 			await this.auditLogsService.record({
 				actorUserId,
 				targetUserId: user.id,
@@ -576,7 +587,16 @@ export class AdminService {
 				.where(eq(users.id, user.id));
 
 			// Previously public buckets intentionally remain Private (isPublicRead = false)
+			const activeBuckets = await this.db
+				.select({ rustfsBucketName: buckets.rustfsBucketName })
+				.from(buckets)
+				.where(and(eq(buckets.userId, user.id), isNull(buckets.deletedAt)));
 			await this.redis.del(this.overviewCacheKey(user.id));
+			await Promise.all(
+				activeBuckets.map((b) =>
+					this.redis.invalidateBucketMediaMetaCache(b.rustfsBucketName),
+				),
+			);
 			await this.auditLogsService.record({
 				actorUserId,
 				targetUserId: user.id,
@@ -715,6 +735,19 @@ export class AdminService {
 						})
 						.where(eq(buckets.id, b.id));
 				}
+
+				const [derivedRow] = await tx
+					.select({
+						total: sql<string>`COALESCE(SUM(${mediaAssets.derivedBytes}), 0)::text`,
+					})
+					.from(mediaAssets)
+					.where(
+						and(
+							eq(mediaAssets.userId, targetUserId),
+							isNull(mediaAssets.deletedAt),
+						),
+					);
+				totalUsed += Number(derivedRow?.total ?? 0);
 
 				let nextIsOverQuota = false;
 				let nextAllocatedBytes = totalAllocated;

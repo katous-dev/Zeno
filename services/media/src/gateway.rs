@@ -77,7 +77,18 @@ impl IntoResponse for GatewayError {
     fn into_response(self) -> Response {
         let status = StatusCode::from_u16(self.0.http_status())
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let body = Json(json!({ "error": self.0.to_string() }));
+        let public_message = match &self.0 {
+            MediaError::Internal(_) | MediaError::Config(_) => {
+                tracing::error!(error = %self.0, "gateway error");
+                "Internal server error".to_string()
+            }
+            MediaError::S3 { .. } | MediaError::Io(_) | MediaError::Http(_) => {
+                tracing::error!(error = %self.0, "gateway error");
+                "Upstream storage error".to_string()
+            }
+            other => other.to_string(),
+        };
+        let body = Json(json!({ "error": public_message }));
         let mut resp = (status, body).into_response();
         apply_security_headers(resp.headers_mut());
         resp
