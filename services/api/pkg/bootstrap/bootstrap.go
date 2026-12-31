@@ -3,12 +3,12 @@ package bootstrap
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"zeno.local/api/db"
+	"zeno.local/api/internal/platform/database"
+
 	"github.com/redis/go-redis/v9"
 	"net"
 	"net/http"
@@ -43,22 +43,11 @@ func readiness(pg, storage, cache Probe) gin.HandlerFunc {
 		c.JSON(200, gin.H{"status": state})
 	}
 }
-func fingerprint(s string) string {
-	key, _ := base64.StdEncoding.DecodeString(s)
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("zeno/master-key/check/v1"))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
 func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	if hooks == nil {
 		return errors.New("missing edition")
 	}
-	pg, err := pgxpool.ParseConfig(cfg.Database)
-	if err != nil {
-		return errors.New("database configuration")
-	}
-	pg.MaxConns = int32(cfg.Pool)
-	pool, err := pgxpool.NewWithConfig(ctx, pg)
+	pool, err := database.Open(ctx, cfg.Database, cfg.Pool)
 	if err != nil {
 		return errors.New("database pool")
 	}
@@ -69,7 +58,10 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	}
 	cache := redis.NewClient(options)
 	defer cache.Close()
-	expected := fingerprint(cfg.Secrets["ENCRYPTION_MASTER_KEY"])
+	expected, err := db.Fingerprint(cfg.Secrets["ENCRYPTION_MASTER_KEY"])
+	if err != nil {
+		return err
+	}
 	database := func(ctx context.Context) error {
 		var actual string
 		err := pool.QueryRow(ctx, `SELECT master_key_fingerprint FROM system_settings WHERE name='master' AND key_version=1 AND (SELECT max(version_id) FROM goose_db_version WHERE is_applied)=1`).Scan(&actual)

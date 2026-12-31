@@ -18,3 +18,5 @@ SEC | Actor và tài sản | Lỗi và bằng chứng
 12 | operator, release | restore, benchmark và rollback có số đo máy đích
 
 00.01–10 xem baseline, routes, dto, auth, storage, media, data, bảng trên, parity và review trong cùng thư mục.
+
+SEC02 · [Bằng chứng](../../../.agent/memory/archive/m1-02.txt)

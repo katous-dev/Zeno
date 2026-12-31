@@ -1,2 +1,3 @@
 Plan 00 · 00.01–10 kiểm kê 51 route, shared 14, Rust 31 đạt. NestJS E2E 2 lỗi, xem docs/contracts/m1/baseline.md.
 01.01–10 đạt kiểm thử nền, xem archive/m1-01.txt. Tiếp 02.
+Plan 02 kiểm tra đạt, xem archive/m1-02.txt.

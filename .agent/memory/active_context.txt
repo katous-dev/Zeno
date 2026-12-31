@@ -1,1 +1,1 @@
-M1 liên tục 00–12. 00 và 01 đã checkpoint. 02 DB mới, chỉ dùng container thử nghiệm. Windows, chưa cutover.
+M1 liên tục 00–12. Đã checkpoint đến 02. Tiếp 03. Windows, chưa cutover. Xem progress.txt.

@@ -112,7 +112,7 @@ func Read(get func(string) string) (Config, error) {
 		k        string
 		def, max int
 		ptr      *int
-	}{{"PG_MAX_CONNS", 10, 100, &c.Pool}, {"SMTP_PORT", 1025, 65535, &c.SMTPPort}} {
+	}{{"PG_MAX_CONNS", 10, 15, &c.Pool}, {"SMTP_PORT", 1025, 65535, &c.SMTPPort}} {
 		*v.ptr = v.def
 		if s := get(v.k); s != "" {
 			n, e := strconv.Atoi(s)
