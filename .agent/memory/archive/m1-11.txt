@@ -1,0 +1,4 @@
+Admin controls, suspension, quota, audit and operational commands
+11.01–07 TestSuspend on real RustFS. Forced admin failure preserves lock and session revocation, outbox retry blocks old URL and anonymous read, unsuspend rotates principal. Audit and quota checked.
+11.08–11 Housekeeping, report, approved repair and status. 11.09 remote IAM and policy inventory still incomplete.
+go test -race -count=1 -p 1 ./... and go vet passed, 18 packages. Parallel packages sharing RustFS intermittently time out waiting for quota, including a trial with 45s. Kept 10s fail closed.

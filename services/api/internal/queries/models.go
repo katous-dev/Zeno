@@ -39,6 +39,7 @@ type AuditLog struct {
 	ResourceType string             `json:"resource_type"`
 	ResourceID   pgtype.Text        `json:"resource_id"`
 	Metadata     []byte             `json:"metadata"`
+	CursorID     pgtype.Int8        `json:"cursor_id"`
 }
 
 type AuthSession struct {
@@ -86,6 +87,7 @@ type Bucket struct {
 	CdnCorsOrigins     []string           `json:"cdn_cors_origins"`
 	State              string             `json:"state"`
 	CreatedByUserID    pgtype.UUID        `json:"created_by_user_id"`
+	DesiredQuotaBytes  pgtype.Int8        `json:"desired_quota_bytes"`
 }
 
 type MediaApiKey struct {
@@ -244,26 +246,27 @@ type User struct {
 }
 
 type Workspace struct {
-	ID                 uuid.UUID          `json:"id"`
-	PersonalUserID     pgtype.UUID        `json:"personal_user_id"`
-	PoolID             uuid.UUID          `json:"pool_id"`
-	PlanID             uuid.UUID          `json:"plan_id"`
-	CustomStorageBytes pgtype.Int8        `json:"custom_storage_bytes"`
-	UsedBytes          int64              `json:"used_bytes"`
-	ReservedBytes      int64              `json:"reserved_bytes"`
-	PolicyVersion      int64              `json:"policy_version"`
-	IamProvisionedAt   pgtype.Timestamptz `json:"iam_provisioned_at"`
-	DeletedAt          pgtype.Timestamptz `json:"deleted_at"`
-	CreatedAt          pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
-	IsPersonal         bool               `json:"is_personal"`
-	IsOverQuota        bool               `json:"is_over_quota"`
-	StoragePrefix      string             `json:"storage_prefix"`
-	RustfsIamUser      string             `json:"rustfs_iam_user"`
-	Status             string             `json:"status"`
-	InfraSyncStatus    string             `json:"infra_sync_status"`
-	OwnerRole          string             `json:"owner_role"`
-	OwnerStatus        string             `json:"owner_status"`
+	ID                  uuid.UUID          `json:"id"`
+	PersonalUserID      pgtype.UUID        `json:"personal_user_id"`
+	PoolID              uuid.UUID          `json:"pool_id"`
+	PlanID              uuid.UUID          `json:"plan_id"`
+	CustomStorageBytes  pgtype.Int8        `json:"custom_storage_bytes"`
+	UsedBytes           int64              `json:"used_bytes"`
+	ReservedBytes       int64              `json:"reserved_bytes"`
+	PolicyVersion       int64              `json:"policy_version"`
+	IamProvisionedAt    pgtype.Timestamptz `json:"iam_provisioned_at"`
+	DeletedAt           pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	IsPersonal          bool               `json:"is_personal"`
+	IsOverQuota         bool               `json:"is_over_quota"`
+	StoragePrefix       string             `json:"storage_prefix"`
+	RustfsIamUser       string             `json:"rustfs_iam_user"`
+	Status              string             `json:"status"`
+	InfraSyncStatus     string             `json:"infra_sync_status"`
+	OwnerRole           string             `json:"owner_role"`
+	OwnerStatus         string             `json:"owner_status"`
+	PendingReleaseBytes int64              `json:"pending_release_bytes"`
 }
 
 type WorkspaceMember struct {

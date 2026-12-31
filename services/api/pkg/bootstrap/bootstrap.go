@@ -12,6 +12,7 @@ import (
 	"zeno.local/api/db"
 	"zeno.local/api/internal/middleware"
 	"zeno.local/api/internal/modules/accesskeys"
+	adminapi "zeno.local/api/internal/modules/admin"
 	"zeno.local/api/internal/modules/auth"
 	"zeno.local/api/internal/modules/buckets"
 	"zeno.local/api/internal/modules/media"
@@ -149,9 +150,16 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	}
 	ms := &media.Service{B: bs, Objects: us, Root: objects, Master: master, CDNKey: cfg.Secrets["MEDIA_CDN_HMAC_SECRET"], Internal: cfg.Secrets["MEDIA_INTERNAL_WEBHOOK_SECRET"], Derived: derived}
 	ms.Register(r, protected)
+	control := &adminapi.Service{B: bs, IAMKey: accounts.IAMKey, Redis: func(ctx context.Context) bool { return cache.Ping(ctx).Err() == nil }}
+	control.Register(protected)
 	queue.Handlers["bucket_cleanup"] = buckets.Cleanup{S: bs}
 	queue.Alert = func(id uuid.UUID) { fmt.Fprintln(os.Stderr, "outbox job dead", id) }
 	jobs, stop := context.WithCancel(ctx)
+	maintenanceDone := make(chan struct{})
+	go func() {
+		defer close(maintenanceDone)
+		queue.Maintain(jobs, func() { fmt.Fprintln(os.Stderr, "housekeeping degraded") })
+	}()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -166,7 +174,14 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	}()
 	syncDone := make(chan struct{})
 	go func() { defer close(syncDone); bs.Run(jobs, func() { fmt.Fprintln(os.Stderr, "usage scan failed") }) }()
-	defer func() { stop(); <-stopped; <-syncDone; <-uploadsDone; <-keyDone }()
+	defer func() {
+		stop()
+		<-stopped
+		<-syncDone
+		<-uploadsDone
+		<-keyDone
+		<-maintenanceDone
+	}()
 	return serve(ctx, transport.Server(":4000", r, cfg.Timeout), ln, cfg.Timeout)
 }
 func serve(ctx context.Context, s *http.Server, ln net.Listener, timeout time.Duration) error {

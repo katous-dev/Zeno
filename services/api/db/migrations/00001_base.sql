@@ -153,3 +153,6 @@ ALTER TABLE media_assets ADD COLUMN upload_complete boolean NOT NULL DEFAULT fal
 ALTER TABLE media_jobs ADD COLUMN reserved_bytes bigint NOT NULL DEFAULT 0 CHECK(reserved_bytes>=0),
  ADD COLUMN result_hash bytea;
 CREATE UNIQUE INDEX media_source ON media_assets(bucket_id,object_key) WHERE upload_complete AND superseded_at IS NULL AND deleted_at IS NULL;
+ALTER TABLE audit_logs ADD COLUMN cursor_id bigint GENERATED ALWAYS AS IDENTITY UNIQUE;
+ALTER TABLE buckets ADD COLUMN desired_quota_bytes bigint CHECK(desired_quota_bytes>0);
+ALTER TABLE workspaces ADD COLUMN pending_release_bytes bigint NOT NULL DEFAULT 0 CHECK(pending_release_bytes>=0);

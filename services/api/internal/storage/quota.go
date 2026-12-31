@@ -30,7 +30,7 @@ func (a *Admin) Quota(ctx context.Context, bucket string, n int64) error {
 		select {
 		case <-ctx.Done():
 			return Unavailable
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }
