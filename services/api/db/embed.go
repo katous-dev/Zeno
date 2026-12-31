@@ -3,10 +3,10 @@ package db
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
 	"embed"
-	"encoding/base64"
+	"zeno.local/api/internal/platform/crypto"
+
 	"errors"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -18,13 +18,11 @@ import (
 var migrations embed.FS
 
 func Fingerprint(s string) (string, error) {
-	key, err := base64.StdEncoding.Strict().DecodeString(s)
-	if err != nil || len(key) != 32 {
-		return "", errors.New("invalid master key")
+	key, err := crypto.Load(s)
+	if err != nil {
+		return "", err
 	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("zeno/master-key/check/v1"))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	return key.Fingerprint(), nil
 }
 func Migrate(ctx context.Context, dsn, key string) error {
 	fp, err := Fingerprint(key)

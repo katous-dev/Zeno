@@ -92,7 +92,7 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 		return nil
 	}
 	gin.SetMode(gin.ReleaseMode)
-	r, err := transport.Router(cfg.Proxies, cfg.Timeout, platform.NewLogger(os.Stdout))
+	r, err := transport.Router(cfg.AppURL, cfg.Proxies, cfg.Timeout, platform.NewLogger(os.Stdout))
 	if err != nil {
 		return err
 	}

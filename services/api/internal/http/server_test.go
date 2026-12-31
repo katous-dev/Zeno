@@ -12,7 +12,7 @@ import (
 
 func TestBoundary(t *testing.T) {
 	var logs bytes.Buffer
-	r, err := Router(nil, time.Second, platform.NewLogger(&logs))
+	r, err := Router("https://app", nil, time.Second, platform.NewLogger(&logs))
 	if err != nil {
 		t.Fatal(err)
 	}

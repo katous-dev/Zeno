@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/base64"
 	"fmt"
 	"net/mail"
 	"net/netip"
@@ -11,19 +10,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"zeno.local/api/internal/platform/crypto"
 )
 
 var secretNames = []string{"JWT_ACCESS_SECRET", "MEDIA_CDN_HMAC_SECRET", "MEDIA_INTERNAL_WEBHOOK_SECRET", "ENCRYPTION_MASTER_KEY", "RUSTFS_SECRET_KEY"}
 var mounts = []string{"POSTGRES_DATA_DIR", "REDIS_DATA_DIR", "RUSTFS_DATA_DIR", "MEDIA_CACHE_HOST_DIR", "MEDIA_SCRATCH_HOST_DIR"}
 
 type Config struct {
-	Production                                                      bool
-	Database, Redis, Storage, Public, AccessKey, MailFrom, SMTPHost string
-	Secrets, Mounts                                                 map[string]string
-	Proxies                                                         []string
-	Pool, SMTPPort                                                  int
-	Timeout                                                         time.Duration
-	Budget                                                          int64
+	Production                                                              bool
+	AppURL, Database, Redis, Storage, Public, AccessKey, MailFrom, SMTPHost string
+	Secrets, Mounts                                                         map[string]string
+	Proxies                                                                 []string
+	Pool, SMTPPort                                                          int
+	Timeout                                                                 time.Duration
+	Budget                                                                  int64
 }
 
 func (Config) String() string   { return "[config hidden]" }
@@ -52,7 +52,7 @@ func Read(get func(string) string) (Config, error) {
 		k, schemes string
 		out        *string
 	}{
-		{"DATABASE_URL", "postgres postgresql", &c.Database}, {"REDIS_URL", "redis rediss", &c.Redis}, {"RUSTFS_INTERNAL_ENDPOINT", "http https", &c.Storage}, {"RUSTFS_PUBLIC_ENDPOINT", "http https", &c.Public}} {
+		{"APP_URL", "http https", &c.AppURL}, {"DATABASE_URL", "postgres postgresql", &c.Database}, {"REDIS_URL", "redis rediss", &c.Redis}, {"RUSTFS_INTERNAL_ENDPOINT", "http https", &c.Storage}, {"RUSTFS_PUBLIC_ENDPOINT", "http https", &c.Public}} {
 		raw := get(item.k)
 		u, err := url.Parse(raw)
 		if err != nil || u.Hostname() == "" || !strings.Contains(" "+item.schemes+" ", " "+u.Scheme+" ") || u.Fragment != "" || c.Production && placeholder(raw) {
@@ -72,15 +72,17 @@ func Read(get func(string) string) (Config, error) {
 		if len(s) < 32 || strings.TrimSpace(s) != s || seen[s] || c.Production && placeholder(s) {
 			return zero, invalid(k)
 		}
-		if k == "ENCRYPTION_MASTER_KEY" {
-			b, err := base64.StdEncoding.Strict().DecodeString(s)
-			if err != nil || len(b) != 32 || strings.Count(string(b), string(b[:1])) == 32 {
-				return zero, invalid(k)
-			}
-		}
 		seen[s] = true
 		c.Secrets[k] = s
 	}
+	if _, err := crypto.Load(c.Secrets["ENCRYPTION_MASTER_KEY"], get("JWT_ACCESS_SECRET"), get("MEDIA_CDN_HMAC_SECRET"), get("MEDIA_INTERNAL_WEBHOOK_SECRET"), get("BACKUP_KEY")); err != nil {
+		return zero, err
+	}
+	app, _ := url.Parse(c.AppURL)
+	if app.User != nil || app.RawQuery != "" || app.Path != "" && app.Path != "/" || c.Production && app.Scheme != "https" {
+		return zero, invalid("APP_URL")
+	}
+	c.AppURL = strings.TrimSuffix(c.AppURL, "/")
 	for _, k := range mounts {
 		raw := get(k)
 		if !filepath.IsAbs(raw) {

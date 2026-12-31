@@ -20,3 +20,5 @@ SEC | Actor và tài sản | Lỗi và bằng chứng
 00.01–10 xem baseline, routes, dto, auth, storage, media, data, bảng trên, parity và review trong cùng thư mục.
 
 SEC02 · [Bằng chứng](../../../.agent/memory/archive/m1-02.txt)
+
+SEC03 · [Bằng chứng](../../../.agent/memory/archive/m1-03.txt)

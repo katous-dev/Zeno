@@ -1,0 +1,4 @@
+Secret envelopes, origin and workspace middleware
+03.01–04 TestProduction/TestRestore/TestBaseline key separation, fingerprint, authenticated encryption, wrong tag, archived rewrap. Offline rotation in services/api/db/rotation.md.
+03.05–10 TestMiddleware/TestBoundary CORS, CSRF, roles, membership, saturation, body limit and panic log canary. Auth route wiring belongs to 05.
+Postgres 16 plus go test -race -count=1 ./... and go vet ./... passed.

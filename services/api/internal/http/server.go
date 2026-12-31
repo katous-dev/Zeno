@@ -8,26 +8,18 @@ import (
 	"io"
 	"net/http"
 	"time"
+	"zeno.local/api/internal/middleware"
 	"zeno.local/api/internal/platform"
 )
 
 const MaxBody = 1 << 20
 
-func Router(proxies []string, timeout time.Duration, log *platform.Logger) (*gin.Engine, error) {
+func Router(origin string, proxies []string, timeout time.Duration, log *platform.Logger) (*gin.Engine, error) {
 	r := gin.New()
 	if err := r.SetTrustedProxies(proxies); err != nil {
 		return nil, err
 	}
-	r.Use(func(c *gin.Context) {
-		id := platform.NewTrace()
-		start := time.Now()
-		c.Header("X-Request-ID", id.String())
-		defer func() {
-			if recover() != nil && !c.Writer.Written() {
-				Fail(c, errors.New("panic"))
-			}
-			log.Request(id, c.Writer.Status(), time.Since(start))
-		}()
+	r.Use(middleware.Redact(log), middleware.CORS(origin), middleware.Limit(64), func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 		defer cancel()
 		c.Request = c.Request.WithContext(ctx)
