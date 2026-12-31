@@ -99,44 +99,20 @@ impl MetadataLookup for PgRedisMetadataRepo {
     ) -> Result<Option<BucketAccessMeta>, MediaError> {
         let cache_key = format!("media:meta:bucket:{rustfs_bucket_name}");
 
-        if let Some(conn) = &self.redis {
-            let mut conn = conn.clone();
-            match conn.get::<_, Option<String>>(&cache_key).await {
-                Ok(Some(raw_json)) => match serde_json::from_str::<BucketAccessMeta>(&raw_json) {
-                    Ok(cached) => return Ok(Some(cached)),
-                    Err(err) => {
-                        tracing::warn!(
-                            key = %cache_key,
-                            error = %err,
-                            "ignoring malformed cached bucket metadata in Redis"
-                        );
-                    }
-                },
-                Ok(None) => {}
-                Err(err) => {
-                    tracing::warn!(
-                        key = %cache_key,
-                        error = %err,
-                        "Redis GET failed; falling back to PostgreSQL"
-                    );
-                }
-            }
-        }
-
-        // Note: intentionally does NOT select or check `users.is_over_quota`.
+        // Authorize from PostgreSQL before any cached bytes, even when Redis has an old positive entry.
         let row = sqlx::query(
             r#"
             SELECT
                 b.id AS bucket_id,
-                b.user_id,
+                b.workspace_id AS user_id,
                 b.rustfs_bucket_name,
                 b.is_public_read,
                 b.cdn_enabled,
-                b.cdn_cors_origins,
+                to_jsonb(b.cdn_cors_origins) AS cdn_cors_origins,
                 (b.deleted_at IS NOT NULL) AS deleted,
-                (u.status = 'suspended') AS user_suspended
+                (u.status <> 'active' OR u.deleted_at IS NOT NULL OR b.state <> 'active') AS user_suspended
             FROM buckets b
-            JOIN users u ON u.id = b.user_id
+            JOIN workspaces u ON u.id = b.workspace_id
             WHERE b.rustfs_bucket_name = $1
             ORDER BY (b.deleted_at IS NULL) DESC, b.created_at DESC
             LIMIT 1
@@ -188,18 +164,18 @@ impl MetadataLookup for PgRedisMetadataRepo {
                 a.derived_prefix,
                 a.hls_status::text AS hls_status,
                 b.id AS bucket_id,
-                b.user_id,
+                b.workspace_id AS user_id,
                 b.rustfs_bucket_name,
                 b.is_public_read,
                 b.cdn_enabled,
-                b.cdn_cors_origins,
+                to_jsonb(b.cdn_cors_origins) AS cdn_cors_origins,
                 (b.deleted_at IS NOT NULL OR a.deleted_at IS NOT NULL) AS deleted,
-                (u.status = 'suspended') AS user_suspended
+                (u.status <> 'active' OR u.deleted_at IS NOT NULL OR b.state <> 'active') AS user_suspended
             FROM media_assets a
             JOIN buckets b ON b.id = a.bucket_id
-            JOIN users u ON u.id = b.user_id
+            JOIN workspaces u ON u.id = b.workspace_id
             WHERE a.id = $1
-              AND a.deleted_at IS NULL
+              AND a.deleted_at IS NULL AND a.superseded_at IS NULL AND a.upload_complete AND a.workspace_id=b.workspace_id
               AND a.kind = 'video'
             LIMIT 1
             "#,

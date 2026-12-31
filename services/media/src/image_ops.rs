@@ -6,7 +6,10 @@ use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer
 use image::codecs::gif::GifEncoder;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
-use image::{DynamicImage, ExtendedColorType, Frame, ImageEncoder, ImageFormat, ImageReader, Limits, RgbaImage};
+use image::{
+    DynamicImage, ExtendedColorType, Frame, ImageEncoder, ImageFormat, ImageReader, Limits,
+    RgbaImage,
+};
 use rgb::FromSlice;
 
 use crate::config::AppConfig;
@@ -120,7 +123,8 @@ pub fn transform_image(
     );
 
     // Pre-decode header check (decompression bomb guard) before any pixel buffer allocation.
-    let (header_w, header_h) = read_header_dimensions(input, media_type, img_format, &decoder_limits)?;
+    let (header_w, header_h) =
+        read_header_dimensions(input, media_type, img_format, &decoder_limits)?;
 
     if header_w == 0 || header_h == 0 {
         return Err(MediaError::UnsupportedMediaType(
@@ -128,6 +132,7 @@ pub fn transform_image(
         ));
     }
 
+    let _memory = DecodeBudget::reserve(header_w, header_h, limits.max_output_dim, input.len())?;
     let source_pixels = (header_w as u64).saturating_mul(header_h as u64);
     if source_pixels > limits.max_source_pixels {
         return Err(MediaError::PayloadTooLarge(format!(
@@ -151,13 +156,8 @@ pub fn transform_image(
     let canvas_rgba = execute_resize(src_w, src_h, src_rgba.into_raw(), &plan)?;
 
     let out_fmt = resolve_output_format(ops.f, media_type);
-    let (encoded, content_type) = encode_stripped(
-        &canvas_rgba,
-        plan.canvas_w,
-        plan.canvas_h,
-        ops.q,
-        out_fmt,
-    )?;
+    let (encoded, content_type) =
+        encode_stripped(&canvas_rgba, plan.canvas_w, plan.canvas_h, ops.q, out_fmt)?;
 
     Ok(TransformedImage {
         bytes: Bytes::from(encoded),
@@ -472,4 +472,36 @@ fn flatten_rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
         }
     }
     rgb
+}
+
+static DECODE_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+struct DecodeBudget(u64);
+impl DecodeBudget {
+    fn reserve(width: u32, height: u32, out: u32, input: usize) -> Result<Self, MediaError> {
+        use std::sync::atomic::Ordering;
+        let bytes = (width as u64 * height as u64)
+            .saturating_mul(16)
+            .saturating_add((out as u64 * out as u64).saturating_mul(8))
+            .saturating_add(input as u64);
+        #[allow(deprecated)]
+        DECODE_BYTES
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                n.checked_add(bytes).filter(|v| *v <= 768 * 1024 * 1024)
+            })
+            .map_err(|_| MediaError::PayloadTooLarge("aggregate decode budget exceeded".into()))?;
+        Ok(Self(bytes))
+    }
+}
+impl Drop for DecodeBudget {
+    fn drop(&mut self) {
+        DECODE_BYTES.fetch_sub(self.0, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+#[test]
+fn decode_memory_is_returned() {
+    let a = DecodeBudget::reserve(5000, 5000, 2048, 0).unwrap();
+    assert!(DecodeBudget::reserve(5000, 5000, 2048, 0).is_err());
+    drop(a);
+    assert!(DecodeBudget::reserve(5000, 5000, 2048, 0).is_ok());
+    assert!(DecodeBudget::reserve(u32::MAX, u32::MAX, 0, 0).is_err());
 }

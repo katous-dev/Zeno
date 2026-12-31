@@ -110,7 +110,7 @@ func (s *Service) Start(ctx context.Context, a Actor, b Bucket, c *storage.S3, i
 		if e != nil {
 			return nil, e
 		}
-		return gin.H{"url": signed.URL, "expiresInSec": 900}, nil
+		return gin.H{"_reservation": r.ID, "url": signed.URL, "expiresInSec": 900}, nil
 	}
 	upload, e := c.Init(ctx, b.Physical, r.Key, in.ContentType)
 	if e != nil {
@@ -121,5 +121,5 @@ func (s *Service) Start(ctx context.Context, a Actor, b Bucket, c *storage.S3, i
 		_ = c.Abort(ctx, b.Physical, r.Key, upload)
 		return nil, offline
 	}
-	return gin.H{"uploadId": upload, "partSize": r.PartSize, "maxParts": r.Max}, nil
+	return gin.H{"_reservation": r.ID, "uploadId": upload, "partSize": r.PartSize, "maxParts": r.Max}, nil
 }

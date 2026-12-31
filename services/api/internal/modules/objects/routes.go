@@ -25,6 +25,7 @@ type Service struct {
 	CompleteMedia func(context.Context, Actor, Bucket, string, bool) (any, any, error)
 }
 type Input struct {
+	AssetID                                          uuid.UUID `json:"-"`
 	Key, ContentType, Prefix, FolderPrefix, UploadID string
 	Keys                                             []string
 	SizeBytes, DeclaredSize                          int64
@@ -144,7 +145,10 @@ func (s *Service) Register(g *gin.RouterGroup) {
 				signed, e = client.Download(ctx, b.Physical, in.Key, in.Download, time.Duration(seconds)*time.Second)
 				value = gin.H{"url": signed.URL, "expiresInSec": seconds}
 			case "presign-put", "multipart/init":
-				value, e = s.Start(ctx, a, b, client, in, op == "multipart/init")
+				var reply gin.H
+				reply, e = s.Start(ctx, a, b, client, in, op == "multipart/init")
+				delete(reply, "_reservation")
+				value = reply
 			case "multipart/sign-part":
 				value, e = s.Sign(ctx, a, b, client, in)
 			case "multipart/abort":

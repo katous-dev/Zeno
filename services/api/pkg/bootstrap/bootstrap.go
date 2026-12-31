@@ -14,7 +14,9 @@ import (
 	"zeno.local/api/internal/modules/accesskeys"
 	"zeno.local/api/internal/modules/auth"
 	"zeno.local/api/internal/modules/buckets"
+	"zeno.local/api/internal/modules/media"
 	uploads "zeno.local/api/internal/modules/objects"
+	"zeno.local/api/internal/platform/crypto"
 	"zeno.local/api/internal/platform/database"
 	"zeno.local/api/internal/platform/mail"
 	"zeno.local/api/internal/queries"
@@ -133,6 +135,20 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	us.Register(protected)
 	keys := &accesskeys.Service{B: bs}
 	keys.Register(protected)
+	master, e := crypto.Load(cfg.Secrets["ENCRYPTION_MASTER_KEY"])
+	if e != nil {
+		ln.Close()
+		return e
+	}
+	derived := os.Getenv("MEDIA_DERIVED_BUCKET")
+	if derived == "" {
+		derived = "zeno-media-derived"
+	}
+	if bs.CDN == "" {
+		bs.CDN = "http://localhost:8080"
+	}
+	ms := &media.Service{B: bs, Objects: us, Root: objects, Master: master, CDNKey: cfg.Secrets["MEDIA_CDN_HMAC_SECRET"], Internal: cfg.Secrets["MEDIA_INTERNAL_WEBHOOK_SECRET"], Derived: derived}
+	ms.Register(r, protected)
 	queue.Handlers["bucket_cleanup"] = buckets.Cleanup{S: bs}
 	queue.Alert = func(id uuid.UUID) { fmt.Fprintln(os.Stderr, "outbox job dead", id) }
 	jobs, stop := context.WithCancel(ctx)

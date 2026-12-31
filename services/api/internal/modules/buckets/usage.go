@@ -16,7 +16,7 @@ func Recount(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
  (SELECT coalesce(sum(synced_used_bytes),0) FROM buckets WHERE workspace_id=$1 AND deleted_at IS NULL)
  +(SELECT coalesce(sum(greatest(actual_net_bytes,0)),0) FROM upload_reservations WHERE workspace_id=$1 AND status='committed')
  +(SELECT coalesce(sum(derived_bytes),0) FROM media_assets WHERE workspace_id=$1) AS used,
- (SELECT coalesce(sum(net_reserved_bytes),0) FROM upload_reservations WHERE workspace_id=$1 AND status IN ('active','finalizing','reconciling')) AS reserved)
+ (SELECT coalesce(sum(net_reserved_bytes),0) FROM upload_reservations WHERE workspace_id=$1 AND status IN ('active','finalizing','reconciling')) + (SELECT coalesce(sum(reserved_bytes),0) FROM media_jobs WHERE workspace_id=$1 AND status IN ('pending','processing')) AS reserved)
  UPDATE workspaces w SET used_bytes=t.used,reserved_bytes=t.reserved,is_over_quota=t.used>coalesce(w.custom_storage_bytes,p.max_storage_bytes) FROM totals t,plans p WHERE w.plan_id=p.id AND w.id=$1`, id)
 	return e
 }

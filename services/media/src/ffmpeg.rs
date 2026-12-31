@@ -7,11 +7,7 @@ use crate::crypto::{FitMode, OutputFormat, TransformOps};
 use crate::error::MediaError;
 use crate::image_ops::{transform_image, TransformLimits};
 
-const STANDARD_LADDER: &[(u32, u32, u32)] = &[
-    (360, 800, 96),
-    (720, 2800, 128),
-    (1080, 5000, 192),
-];
+const STANDARD_LADDER: &[(u32, u32, u32)] = &[(360, 800, 96), (720, 2800, 128), (1080, 5000, 192)];
 const FALLBACK_SUB_360_VIDEO_KBPS: u32 = 500;
 const FALLBACK_SUB_360_AUDIO_KBPS: u32 = 96;
 const HLS_SEGMENT_SECONDS: &str = "4";
@@ -151,17 +147,24 @@ struct FfprobeSideData {
 
 /// Probes a video file using `ffprobe` and returns display dimensions, duration, and audio presence.
 pub async fn probe_video(path: &Path) -> Result<VideoMetadata, MediaError> {
-    let output = Command::new("ffprobe")
-        .arg("-v")
-        .arg("quiet")
-        .arg("-print_format")
-        .arg("json")
-        .arg("-show_format")
-        .arg("-show_streams")
-        .arg(path)
-        .output()
-        .await
-        .map_err(|e| MediaError::Internal(format!("failed to invoke ffprobe: {e}")))?;
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        Command::new("ffprobe")
+            .kill_on_drop(true)
+            .stdin(std::process::Stdio::null())
+            .args(["-protocol_whitelist", "file,pipe"])
+            .arg("-v")
+            .arg("quiet")
+            .arg("-print_format")
+            .arg("json")
+            .arg("-show_format")
+            .arg("-show_streams")
+            .arg(path)
+            .output(),
+    )
+    .await
+    .map_err(|_| MediaError::Internal("probe timeout".into()))?
+    .map_err(|e| MediaError::Internal(format!("failed to invoke ffprobe: {e}")))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -278,7 +281,19 @@ pub async fn transcode_to_hls(
         tokio::fs::create_dir_all(hls_dir.join(&spec.label)).await?;
     }
 
-    run_ffmpeg_hls(input, &hls_dir, ladder, metadata, threads).await?;
+    let encoder = select_encoder().await?;
+    if encoder == "libx264"
+        || run_ffmpeg_hls(input, &hls_dir, ladder, metadata, threads, encoder)
+            .await
+            .is_err()
+    {
+        static CPU: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let _slot = CPU
+            .acquire()
+            .await
+            .map_err(|_| MediaError::Internal("encoder offline".into()))?;
+        run_ffmpeg_hls(input, &hls_dir, ladder, metadata, threads, "libx264").await?;
+    }
 
     let master_path = hls_dir.join("master.m3u8");
     let master_playlist = render_master_playlist(ladder, metadata.has_audio);
@@ -296,9 +311,16 @@ async fn run_ffmpeg_hls(
     ladder: &[RenditionSpec],
     metadata: &VideoMetadata,
     threads: u32,
+    encoder: &str,
 ) -> Result<(), MediaError> {
     let thread_str = threads.to_string();
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = ffmpeg();
+    let upload = if encoder == "h264_vaapi" {
+        cmd.args(["-vaapi_device", "/dev/dri/renderD128"]);
+        ",format=nv12,hwupload"
+    } else {
+        ""
+    };
     cmd.arg("-y")
         .arg("-hide_banner")
         .arg("-loglevel")
@@ -319,11 +341,14 @@ async fn run_ffmpeg_hls(
                 scale_filters.push(';');
             }
             scale_filters.push_str(&format!(
-                "[v{i}]scale={}:{}:flags=lanczos[vout{i}]",
+                "[v{i}]scale={}:{}:flags=lanczos{upload}[vout{i}]",
                 spec.width, spec.height
             ));
         }
-        let filter_complex = format!("[0:v:0]split={}{split_labels};{scale_filters}", ladder.len());
+        let filter_complex = format!(
+            "[0:v:0]split={}{split_labels};{scale_filters}",
+            ladder.len()
+        );
         cmd.arg("-filter_complex").arg(filter_complex);
     }
 
@@ -333,10 +358,10 @@ async fn run_ffmpeg_hls(
         let playlist_path = rend_dir.join("index.m3u8");
 
         if ladder.len() == 1 {
-            cmd.arg("-map")
-                .arg("0:v:0")
-                .arg("-vf")
-                .arg(format!("scale={}:{}:flags=lanczos", spec.width, spec.height));
+            cmd.arg("-map").arg("0:v:0").arg("-vf").arg(format!(
+                "scale={}:{}:flags=lanczos{upload}",
+                spec.width, spec.height
+            ));
         } else {
             cmd.arg("-map").arg(format!("[vout{i}]"));
         }
@@ -345,18 +370,16 @@ async fn run_ffmpeg_hls(
             cmd.arg("-map").arg("0:a:0");
         }
 
-        cmd.arg("-c:v")
-            .arg("libx264")
-            .arg("-preset")
-            .arg("veryfast")
-            .arg("-crf")
-            .arg("23")
-            .arg("-maxrate")
+        cmd.arg("-c:v").arg(encoder);
+        if encoder == "libx264" {
+            cmd.args(["-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]);
+        } else {
+            cmd.arg("-b:v").arg(format!("{}k", spec.video_bitrate_kbps));
+        }
+        cmd.arg("-maxrate")
             .arg(format!("{}k", spec.video_bitrate_kbps))
             .arg("-bufsize")
             .arg(format!("{}k", spec.video_bitrate_kbps.saturating_mul(2)))
-            .arg("-pix_fmt")
-            .arg("yuv420p")
             .arg("-g")
             .arg("48")
             .arg("-keyint_min")
@@ -390,9 +413,9 @@ async fn run_ffmpeg_hls(
             .arg(playlist_path);
     }
 
-    let output = cmd
-        .output()
+    let output = tokio::time::timeout(std::time::Duration::from_secs(3600), cmd.output())
         .await
+        .map_err(|_| MediaError::Internal("transcode timeout".into()))?
         .map_err(|e| MediaError::Internal(format!("failed to invoke ffmpeg: {e}")))?;
 
     if !output.status.success() {
@@ -441,27 +464,31 @@ async fn generate_poster_webp(
     let mut last_err = String::new();
 
     for &seek in seek_candidates {
-        let output = Command::new("ffmpeg")
-            .arg("-y")
-            .arg("-hide_banner")
-            .arg("-loglevel")
-            .arg("error")
-            .arg("-threads")
-            .arg(threads.to_string())
-            .arg("-ss")
-            .arg(seek)
-            .arg("-i")
-            .arg(input)
-            .arg("-frames:v")
-            .arg("1")
-            .arg("-f")
-            .arg("image2pipe")
-            .arg("-vcodec")
-            .arg("png")
-            .arg("pipe:1")
-            .output()
-            .await
-            .map_err(|e| MediaError::Internal(format!("failed to invoke ffmpeg poster: {e}")))?;
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            ffmpeg()
+                .arg("-y")
+                .arg("-hide_banner")
+                .arg("-loglevel")
+                .arg("error")
+                .arg("-threads")
+                .arg(threads.to_string())
+                .arg("-ss")
+                .arg(seek)
+                .arg("-i")
+                .arg(input)
+                .arg("-frames:v")
+                .arg("1")
+                .arg("-f")
+                .arg("image2pipe")
+                .arg("-vcodec")
+                .arg("png")
+                .arg("pipe:1")
+                .output(),
+        )
+        .await
+        .map_err(|_| MediaError::Internal("poster timeout".into()))?
+        .map_err(|e| MediaError::Internal(format!("failed to invoke ffmpeg poster: {e}")))?;
 
         if output.status.success() && !output.stdout.is_empty() {
             extracted_png = Some(output.stdout);
@@ -602,4 +629,38 @@ fn truncate_str(s: &str, max_chars: usize) -> &str {
         Some((idx, _)) => &s[..idx],
         None => s,
     }
+}
+
+fn ffmpeg() -> Command {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .args(["-nostdin", "-protocol_whitelist", "file,pipe"]);
+    cmd
+}
+async fn select_encoder() -> Result<&'static str, MediaError> {
+    let mode = crate::config::video_encoder()?;
+    if mode == "cpu" || !Path::new("/dev/dri/renderD128").exists() {
+        return Ok("libx264");
+    }
+    for (name, codec) in [("qsv", "h264_qsv"), ("vaapi", "h264_vaapi")] {
+        if mode != "auto" && mode != name {
+            continue;
+        }
+        let mut probe = Command::new("ffmpeg");
+        probe.kill_on_drop(true).args(["-nostdin", "-v", "error"]);
+        if name == "vaapi" {
+            probe.args(["-vaapi_device", "/dev/dri/renderD128"]);
+        }
+        probe.args(["-f", "lavfi", "-i", "color=s=128x128:d=0.1"]);
+        if name == "vaapi" {
+            probe.args(["-vf", "format=nv12,hwupload"]);
+        }
+        probe.args(["-frames:v", "1", "-c:v", codec, "-f", "null", "-"]);
+        if matches!(tokio::time::timeout(std::time::Duration::from_secs(8),probe.output()).await,Ok(Ok(output)) if output.status.success())
+        {
+            return Ok(codec);
+        }
+    }
+    Ok("libx264")
 }

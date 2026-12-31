@@ -109,7 +109,11 @@ impl AppConfig {
 
         let mode = match cli.mode {
             Some(m) => m,
-            None => match env.get("MEDIA_MODE").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            None => match env
+                .get("MEDIA_MODE")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
                 Some(raw) => raw.parse::<RunMode>()?,
                 None => RunMode::Gateway,
             },
@@ -117,7 +121,9 @@ impl AppConfig {
 
         let port = env_parsed(env, "PORT", DEFAULT_PORT)?;
         if port == 0 {
-            return Err(MediaError::Config("PORT must be greater than 0".to_string()));
+            return Err(MediaError::Config(
+                "PORT must be greater than 0".to_string(),
+            ));
         }
 
         let database_url = env_non_empty(env, "DATABASE_URL", DEFAULT_DATABASE_URL)?;
@@ -127,10 +133,8 @@ impl AppConfig {
             "RUSTFS_INTERNAL_ENDPOINT",
             DEFAULT_RUSTFS_INTERNAL_ENDPOINT,
         )?;
-        let rustfs_access_key =
-            env_non_empty(env, "RUSTFS_ACCESS_KEY", DEFAULT_RUSTFS_ACCESS_KEY)?;
-        let rustfs_secret_key =
-            env_non_empty(env, "RUSTFS_SECRET_KEY", DEFAULT_RUSTFS_SECRET_KEY)?;
+        let rustfs_access_key = env_non_empty(env, "RUSTFS_ACCESS_KEY", DEFAULT_RUSTFS_ACCESS_KEY)?;
+        let rustfs_secret_key = env_non_empty(env, "RUSTFS_SECRET_KEY", DEFAULT_RUSTFS_SECRET_KEY)?;
         let rustfs_region = env_non_empty(env, "RUSTFS_REGION", DEFAULT_RUSTFS_REGION)?;
         let media_derived_bucket =
             env_non_empty(env, "MEDIA_DERIVED_BUCKET", DEFAULT_MEDIA_DERIVED_BUCKET)?;
@@ -157,15 +161,11 @@ impl AppConfig {
         let media_cache_max_bytes =
             env_parsed(env, "MEDIA_CACHE_MAX_BYTES", DEFAULT_MEDIA_CACHE_MAX_BYTES)?;
 
-        let media_tmp_dir = PathBuf::from(env_non_empty(
-            env,
-            "MEDIA_TMP_DIR",
-            DEFAULT_MEDIA_TMP_DIR,
-        )?);
+        let media_tmp_dir =
+            PathBuf::from(env_non_empty(env, "MEDIA_TMP_DIR", DEFAULT_MEDIA_TMP_DIR)?);
         let ffmpeg_threads = env_positive(env, "FFMPEG_THREADS", DEFAULT_FFMPEG_THREADS)?;
         let max_input_bytes = env_positive(env, "MAX_INPUT_BYTES", DEFAULT_MAX_INPUT_BYTES)?;
-        let max_source_pixels =
-            env_positive(env, "MAX_SOURCE_PIXELS", DEFAULT_MAX_SOURCE_PIXELS)?;
+        let max_source_pixels = env_positive(env, "MAX_SOURCE_PIXELS", DEFAULT_MAX_SOURCE_PIXELS)?;
         let max_output_dim = env_positive(env, "MAX_OUTPUT_DIM", DEFAULT_MAX_OUTPUT_DIM)?;
         let max_concurrent_transforms = env_positive(
             env,
@@ -231,11 +231,7 @@ fn env_url(env: &HashMap<String, String>, key: &str, default: &str) -> Result<St
     Ok(raw.trim_end_matches('/').to_string())
 }
 
-fn env_parsed<T>(
-    env: &HashMap<String, String>,
-    key: &str,
-    default: T,
-) -> Result<T, MediaError>
+fn env_parsed<T>(env: &HashMap<String, String>, key: &str, default: T) -> Result<T, MediaError>
 where
     T: FromStr,
     T::Err: std::fmt::Display,
@@ -249,11 +245,7 @@ where
     }
 }
 
-fn env_positive<T>(
-    env: &HashMap<String, String>,
-    key: &str,
-    default: T,
-) -> Result<T, MediaError>
+fn env_positive<T>(env: &HashMap<String, String>, key: &str, default: T) -> Result<T, MediaError>
 where
     T: FromStr + PartialOrd + From<u8>,
     T::Err: std::fmt::Display,
@@ -263,4 +255,14 @@ where
         return Err(MediaError::Config(format!("{key} must be at least 1")));
     }
     Ok(val)
+}
+
+pub fn video_encoder() -> Result<&'static str, MediaError> {
+    match std::env::var("VIDEO_ENCODER").as_deref().unwrap_or("auto") {
+        "auto" => Ok("auto"),
+        "qsv" => Ok("qsv"),
+        "vaapi" => Ok("vaapi"),
+        "cpu" => Ok("cpu"),
+        _ => Err(MediaError::Config("invalid VIDEO_ENCODER".into())),
+    }
 }

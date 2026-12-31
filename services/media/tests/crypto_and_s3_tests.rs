@@ -29,7 +29,11 @@ type MockResponder =
 
 async fn start_mock_s3_server(
     responder: MockResponder,
-) -> (String, Arc<Mutex<Vec<RecordedRequest>>>, tokio::task::JoinHandle<()>) {
+) -> (
+    String,
+    Arc<Mutex<Vec<RecordedRequest>>>,
+    tokio::task::JoinHandle<()>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
     let addr = listener.local_addr().expect("local addr");
     let recorded = Arc::new(Mutex::new(Vec::new()));
@@ -246,8 +250,8 @@ fn decode_ops_b64_validates_fields_and_bounds() {
     assert_eq!(empty.fit, FitMode::Inside);
     assert_eq!(empty.f, OutputFormat::Orig);
 
-    let full_b64 = URL_SAFE_NO_PAD
-        .encode(r#"{"w":400,"h":300,"fit":"cover","q":80,"f":"webp"}"#.as_bytes());
+    let full_b64 =
+        URL_SAFE_NO_PAD.encode(r#"{"w":400,"h":300,"fit":"cover","q":80,"f":"webp"}"#.as_bytes());
     assert_eq!(
         full_b64,
         "eyJ3Ijo0MDAsImgiOjMwMCwiZml0IjoiY292ZXIiLCJxIjo4MCwiZiI6IndlYnAifQ"
@@ -339,7 +343,15 @@ fn hmac_image_and_video_match_node_phase1_vectors_and_verify() {
         Err(MediaError::InvalidSignature(_))
     ));
     assert!(matches!(
-        verify_image_hmac(secret, &img_sig, exp, ops_b64, "other-bucket", key, exp - 10),
+        verify_image_hmac(
+            secret,
+            &img_sig,
+            exp,
+            ops_b64,
+            "other-bucket",
+            key,
+            exp - 10
+        ),
         Err(MediaError::InvalidSignature(_))
     ));
     assert!(matches!(
@@ -355,7 +367,15 @@ fn hmac_image_and_video_match_node_phase1_vectors_and_verify() {
         Err(MediaError::InvalidSignature(_))
     ));
     assert!(matches!(
-        verify_image_hmac("wrong-secret", &img_sig, exp, ops_b64, bucket, key, exp - 10),
+        verify_image_hmac(
+            "wrong-secret",
+            &img_sig,
+            exp,
+            ops_b64,
+            bucket,
+            key,
+            exp - 10
+        ),
         Err(MediaError::InvalidSignature(_))
     ));
 
@@ -384,103 +404,107 @@ async fn s3_client_signs_path_style_requests_and_executes_object_ops() {
     let payload_bytes = b"hello rustfs media engine".to_vec();
     let payload_clone = payload_bytes.clone();
 
-    let responder: MockResponder = Arc::new(move |req| {
-        match (req.method.as_str(), req.target.as_str()) {
-            ("GET", "/media-bucket/folder/my%20photo.jpg")
-                if req.headers.get("range").map(String::as_str) == Some("bytes=0-15") =>
-            {
-                let prefix = &payload_clone[..16];
-                (
-                    206,
+    let responder: MockResponder =
+        Arc::new(
+            move |req| match (req.method.as_str(), req.target.as_str()) {
+                ("GET", "/media-bucket/folder/my%20photo.jpg")
+                    if req.headers.get("range").map(String::as_str) == Some("bytes=0-15") =>
+                {
+                    let prefix = &payload_clone[..16];
+                    (
+                        206,
+                        vec![
+                            (
+                                "Content-Range".to_string(),
+                                format!("bytes 0-15/{}", payload_clone.len()),
+                            ),
+                            ("Content-Type".to_string(), "image/jpeg".to_string()),
+                            ("ETag".to_string(), "\"etag-123\"".to_string()),
+                        ],
+                        prefix.to_vec(),
+                    )
+                }
+                ("GET", "/media-bucket/missing.jpg") => (404, vec![], b"<Error/>".to_vec()),
+                ("GET", "/media-bucket/forbidden.jpg") => (403, vec![], b"<Error/>".to_vec()),
+                ("GET", "/media-bucket/empty.bin")
+                    if req.headers.get("range").map(String::as_str) == Some("bytes=0-15") =>
+                {
+                    (
+                        416,
+                        vec![("Content-Range".to_string(), "bytes */0".to_string())],
+                        vec![],
+                    )
+                }
+                ("HEAD", "/media-bucket/empty.bin") => (
+                    200,
                     vec![
                         (
-                            "Content-Range".to_string(),
-                            format!("bytes 0-15/{}", payload_clone.len()),
+                            "Content-Type".to_string(),
+                            "application/octet-stream".to_string(),
                         ),
+                        ("ETag".to_string(), "\"empty-etag\"".to_string()),
+                    ],
+                    vec![],
+                ),
+                ("HEAD", "/media-bucket/folder/my%20photo.jpg") => (
+                    200,
+                    vec![
                         ("Content-Type".to_string(), "image/jpeg".to_string()),
                         ("ETag".to_string(), "\"etag-123\"".to_string()),
                     ],
-                    prefix.to_vec(),
-                )
-            }
-            ("GET", "/media-bucket/missing.jpg") => (404, vec![], b"<Error/>".to_vec()),
-            ("GET", "/media-bucket/forbidden.jpg") => (403, vec![], b"<Error/>".to_vec()),
-            ("GET", "/media-bucket/empty.bin")
-                if req.headers.get("range").map(String::as_str) == Some("bytes=0-15") =>
-            {
-                (
-                    416,
-                    vec![("Content-Range".to_string(), "bytes */0".to_string())],
                     vec![],
-                )
-            }
-            ("HEAD", "/media-bucket/empty.bin") => (
-                200,
-                vec![
-                    ("Content-Type".to_string(), "application/octet-stream".to_string()),
-                    ("ETag".to_string(), "\"empty-etag\"".to_string()),
-                ],
-                vec![],
-            ),
-            ("HEAD", "/media-bucket/folder/my%20photo.jpg") => (
-                200,
-                vec![
-                    ("Content-Type".to_string(), "image/jpeg".to_string()),
-                    ("ETag".to_string(), "\"etag-123\"".to_string()),
-                ],
-                vec![],
-            ),
-            ("GET", "/media-bucket/folder/my%20photo.jpg") => (
-                200,
-                vec![
-                    ("Content-Type".to_string(), "image/jpeg".to_string()),
-                    ("ETag".to_string(), "\"etag-123\"".to_string()),
-                ],
-                payload_clone.clone(),
-            ),
-            ("PUT", "/media-bucket/derived/out.webp") => (200, vec![], vec![]),
-            ("PUT", "/media-bucket/derived/seg_0001.ts") => (200, vec![], vec![]),
-            ("GET", target) if target.starts_with("/media-bucket?list-type=2") => {
-                if target.contains("prefix=empty-prefix%2F") {
-                    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+                ),
+                ("GET", "/media-bucket/folder/my%20photo.jpg") => (
+                    200,
+                    vec![
+                        ("Content-Type".to_string(), "image/jpeg".to_string()),
+                        ("ETag".to_string(), "\"etag-123\"".to_string()),
+                    ],
+                    payload_clone.clone(),
+                ),
+                ("PUT", "/media-bucket/derived/out.webp") => (200, vec![], vec![]),
+                ("PUT", "/media-bucket/derived/seg_0001.ts") => (200, vec![], vec![]),
+                ("GET", target) if target.starts_with("/media-bucket?list-type=2") => {
+                    if target.contains("prefix=empty-prefix%2F") {
+                        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"#;
-                    (
-                        200,
-                        vec![("Content-Type".to_string(), "application/xml".to_string())],
-                        xml.as_bytes().to_vec(),
-                    )
-                } else if target.contains("continuation-token=page2") {
-                    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+                        (
+                            200,
+                            vec![("Content-Type".to_string(), "application/xml".to_string())],
+                            xml.as_bytes().to_vec(),
+                        )
+                    } else if target.contains("continuation-token=page2") {
+                        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <ListBucketResult>
   <IsTruncated>false</IsTruncated>
   <Contents><Key>derived/a/seg_0001.ts</Key></Contents>
 </ListBucketResult>"#;
-                    (
-                        200,
-                        vec![("Content-Type".to_string(), "application/xml".to_string())],
-                        xml.as_bytes().to_vec(),
-                    )
-                } else {
-                    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+                        (
+                            200,
+                            vec![("Content-Type".to_string(), "application/xml".to_string())],
+                            xml.as_bytes().to_vec(),
+                        )
+                    } else {
+                        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <ListBucketResult>
   <IsTruncated>true</IsTruncated>
   <NextContinuationToken>page2</NextContinuationToken>
   <Contents><Key>derived/a/master.m3u8</Key></Contents>
   <Contents><Key>derived/a/index.m3u8</Key></Contents>
 </ListBucketResult>"#;
-                    (
-                        200,
-                        vec![("Content-Type".to_string(), "application/xml".to_string())],
-                        xml.as_bytes().to_vec(),
-                    )
+                        (
+                            200,
+                            vec![("Content-Type".to_string(), "application/xml".to_string())],
+                            xml.as_bytes().to_vec(),
+                        )
+                    }
                 }
-            }
-            ("POST", "/media-bucket?delete=") | ("POST", "/media-bucket?delete") => {
-                (200, vec![], b"<DeleteResult/>".to_vec())
-            }
-            _ => (404, vec![], vec![]),
-        }
-    });
+                ("POST", "/media-bucket?delete=") | ("POST", "/media-bucket?delete") => {
+                    (200, vec![], b"<DeleteResult/>".to_vec())
+                }
+                _ => (404, vec![], vec![]),
+            },
+        );
 
     let (endpoint, recorded, server_handle) = start_mock_s3_server(responder).await;
     let client = test_s3_client(endpoint);
@@ -544,12 +568,20 @@ async fn s3_client_signs_path_style_requests_and_executes_object_ops() {
         .await
         .expect("get_object_to_file");
     assert_eq!(written, payload_bytes.len() as u64);
-    assert_eq!(tokio::fs::read(&download_path).await.unwrap(), payload_bytes);
+    assert_eq!(
+        tokio::fs::read(&download_path).await.unwrap(),
+        payload_bytes
+    );
 
     // 4. put_object
     let put_body = Bytes::from_static(b"RIFFwebpdata");
     client
-        .put_object("media-bucket", "derived/out.webp", put_body.clone(), "image/webp")
+        .put_object(
+            "media-bucket",
+            "derived/out.webp",
+            put_body.clone(),
+            "image/webp",
+        )
         .await
         .expect("put_object");
 
@@ -606,7 +638,10 @@ async fn s3_client_signs_path_style_requests_and_executes_object_ops() {
     assert!(put_req.headers.contains_key("x-amz-date"));
     let expected_sha = hex::encode(Sha256::digest(&put_body));
     assert_eq!(
-        put_req.headers.get("x-amz-content-sha256").map(String::as_str),
+        put_req
+            .headers
+            .get("x-amz-content-sha256")
+            .map(String::as_str),
         Some(expected_sha.as_str())
     );
     assert_eq!(
@@ -633,7 +668,11 @@ async fn s3_client_signs_path_style_requests_and_executes_object_ops() {
         .iter()
         .filter(|r| r.method == "POST" && r.target.starts_with("/media-bucket?delete"))
         .collect();
-    assert_eq!(delete_reqs.len(), 2, "expected one DeleteObjects POST per page");
+    assert_eq!(
+        delete_reqs.len(),
+        2,
+        "expected one DeleteObjects POST per page"
+    );
 
     let mut all_delete_xml = String::new();
     for delete_req in delete_reqs {
@@ -654,22 +693,23 @@ async fn s3_client_signs_path_style_requests_and_executes_object_ops() {
 
 #[tokio::test]
 async fn delete_prefix_returns_s3_error_on_partial_delete_result_errors() {
-    let responder: MockResponder = Arc::new(|req| match (req.method.as_str(), req.target.as_str()) {
-        ("GET", target) if target.starts_with("/media-bucket?list-type=2") => {
-            let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+    let responder: MockResponder =
+        Arc::new(|req| match (req.method.as_str(), req.target.as_str()) {
+            ("GET", target) if target.starts_with("/media-bucket?list-type=2") => {
+                let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <ListBucketResult>
   <IsTruncated>false</IsTruncated>
   <Contents><Key>derived/b/master.m3u8</Key></Contents>
   <Contents><Key>derived/b/seg_0001.ts</Key></Contents>
 </ListBucketResult>"#;
-            (
-                200,
-                vec![("Content-Type".to_string(), "application/xml".to_string())],
-                xml.as_bytes().to_vec(),
-            )
-        }
-        ("POST", "/media-bucket?delete=") | ("POST", "/media-bucket?delete") => {
-            let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+                (
+                    200,
+                    vec![("Content-Type".to_string(), "application/xml".to_string())],
+                    xml.as_bytes().to_vec(),
+                )
+            }
+            ("POST", "/media-bucket?delete=") | ("POST", "/media-bucket?delete") => {
+                let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <DeleteResult>
   <Error>
     <Key>derived/b/seg_0001.ts</Key>
@@ -677,14 +717,14 @@ async fn delete_prefix_returns_s3_error_on_partial_delete_result_errors() {
     <Message>Denied</Message>
   </Error>
 </DeleteResult>"#;
-            (
-                200,
-                vec![("Content-Type".to_string(), "application/xml".to_string())],
-                xml.as_bytes().to_vec(),
-            )
-        }
-        _ => (404, vec![], vec![]),
-    });
+                (
+                    200,
+                    vec![("Content-Type".to_string(), "application/xml".to_string())],
+                    xml.as_bytes().to_vec(),
+                )
+            }
+            _ => (404, vec![], vec![]),
+        });
 
     let (endpoint, _recorded, server_handle) = start_mock_s3_server(responder).await;
     let client = test_s3_client(endpoint);
@@ -704,4 +744,18 @@ async fn delete_prefix_returns_s3_error_on_partial_delete_result_errors() {
     }
 
     server_handle.abort();
+}
+
+#[test]
+fn m1_unicode_signature() {
+    assert_eq!(
+        zeno_media::crypto::sign_image_hmac(
+            "fixture-only",
+            1900000000,
+            "e30",
+            "demo",
+            "ảnh/đẹp 1.png"
+        ),
+        "sqYjahjtlUlw6hQp8ElaVfQ6-SbB25chfsmcfKHJdks"
+    );
 }

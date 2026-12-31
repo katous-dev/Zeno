@@ -3,16 +3,17 @@ package objects
 import (
 	"context"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"strings"
 	"time"
 	"zeno.local/api/internal/storage"
 )
 
-func (s *Service) find(ctx context.Context, a Actor, b Bucket, key, upload string) (reservation, error) {
+func (s *Service) find(ctx context.Context, a Actor, b Bucket, key, upload string, asset uuid.UUID) (reservation, error) {
 	rows, e := s.B.Pool.Query(ctx, `SELECT id,object_key,status,coalesce(upload_id,''),coalesce(prior_etag,''),declared_bytes,overwrite_credit_bytes,part_size,max_parts,created_at,result FROM upload_reservations
 WHERE workspace_id=$1 AND bucket_id=$2 AND (($3!='' AND upload_id=$3 AND kind='multipart') OR ($3='' AND kind='put' AND object_key=$4))
-AND status IN ('active','finalizing','committed','settled','reconciling') ORDER BY created_at DESC LIMIT 2`, a.WorkspaceID, b.ID, upload, key)
+AND asset_id IS NOT DISTINCT FROM nullif($5::uuid,'00000000-0000-0000-0000-000000000000'::uuid) AND status IN ('active','finalizing','committed','settled','reconciling') ORDER BY created_at DESC LIMIT 2`, a.WorkspaceID, b.ID, upload, key, asset)
 	if e != nil {
 		return reservation{}, e
 	}
@@ -41,7 +42,7 @@ func (s *Service) Sign(ctx context.Context, a Actor, b Bucket, c *storage.S3, in
 	if in.UploadID == "" {
 		return nil, invalid
 	}
-	r, e := s.find(ctx, a, b, "", in.UploadID)
+	r, e := s.find(ctx, a, b, "", in.UploadID, in.AssetID)
 	if e != nil {
 		return nil, e
 	}

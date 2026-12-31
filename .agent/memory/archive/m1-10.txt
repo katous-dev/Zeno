@@ -1,0 +1,5 @@
+Media keys, scoped assets, HLS worker and workspace metadata
+10.01–09 TestMedia real RustFS, Go media lifecycle and callback duplicates, Unicode vector, TestSign mock DNS and webhook. Internal claim attempt header added to fence stale callbacks. No real outbound webhook sent.
+10.10–14 Rust gateway and worker SQL verified on Goose schema. Rust 35 tests, Windows CPU. Go race 16 packages and vet passed.
+10.15 GPU fallback code present. Real QSV/VAAPI validation pending Ubuntu.
+10.16–17 Scratch budget and cleanup, retired assets filtered and cleanup job. End-to-end derived cleanup and hardware stress still require Plan 12.

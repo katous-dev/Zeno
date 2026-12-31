@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"time"
 	"zeno.local/api/internal/modules/buckets"
@@ -30,7 +31,7 @@ WHERE id=$3 AND workspace_id=$4 AND bucket_id=$5 AND status IN ('finalizing','re
 	})
 }
 func (s *Service) Complete(ctx context.Context, a Actor, b Bucket, c *storage.S3, in Input) (gin.H, error) {
-	r, e := s.find(ctx, a, b, in.Key, in.UploadID)
+	r, e := s.find(ctx, a, b, in.Key, in.UploadID, in.AssetID)
 	if e != nil {
 		return nil, e
 	}
@@ -81,7 +82,7 @@ func (s *Service) Complete(ctx context.Context, a Actor, b Bucket, c *storage.S3
 	if err = s.settle(ctx, a, b, r, "committed", raw); err != nil {
 		return nil, err
 	}
-	if s.CompleteMedia != nil {
+	if s.CompleteMedia != nil && in.AssetID == uuid.Nil {
 		asset, job, err := s.CompleteMedia(ctx, a, b, r.Key, false)
 		if err != nil {
 			return nil, err
@@ -100,7 +101,7 @@ func (s *Service) Abort(ctx context.Context, a Actor, b Bucket, c *storage.S3, u
 	if upload == "" {
 		return invalid
 	}
-	r, e := s.find(ctx, a, b, "", upload)
+	r, e := s.find(ctx, a, b, "", upload, uuid.Nil)
 	if e != nil {
 		return e
 	}

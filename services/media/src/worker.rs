@@ -181,7 +181,7 @@ pub fn validate_video_limits(
     Ok(())
 }
 
-/// Atomically claims the next pending or stale (`locked_at < NOW() - 15m`) `video_hls` job
+/// Atomically claims the next pending or expired lease `video_hls` job
 /// using `FOR UPDATE OF j SKIP LOCKED`, increments `attempts`, and marks the asset `processing`.
 pub async fn claim_next_job(
     pool: &PgPool,
@@ -198,15 +198,18 @@ pub async fn claim_next_job(
             SELECT j.id
             FROM media_jobs j
             JOIN media_assets a ON a.id = j.asset_id
-            JOIN buckets b ON b.id = j.bucket_id
+            JOIN buckets b ON b.id = j.bucket_id AND b.workspace_id=j.workspace_id
+            JOIN workspaces w ON w.id=j.workspace_id AND w.status='active' AND w.deleted_at IS NULL
+            JOIN plans pl ON pl.id=w.plan_id AND pl.allow_video_hls
             WHERE j.job_type = 'video_hls'
-              AND a.deleted_at IS NULL
+              AND a.deleted_at IS NULL AND a.superseded_at IS NULL AND a.upload_complete
+              AND a.workspace_id=j.workspace_id AND b.state='active' AND a.source_size_bytes<=pl.max_video_transcode_bytes
               AND b.deleted_at IS NULL
               AND (
                   j.status = 'pending'
                   OR (
                       j.status = 'processing'
-                      AND j.locked_at < NOW() - INTERVAL '15 minutes'
+                      AND j.locked_until < NOW()
                   )
               )
               AND j.attempts < j.max_attempts
@@ -220,16 +223,16 @@ pub async fn claim_next_job(
                 status = 'processing',
                 attempts = j.attempts + 1,
                 locked_by = $1,
-                locked_at = NOW(),
+                locked_at = NOW(), locked_until = NOW() + INTERVAL '90 seconds',
                 started_at = COALESCE(j.started_at, NOW())
             FROM candidate c
             WHERE j.id = c.id
-            RETURNING j.id, j.asset_id, j.user_id, j.bucket_id, j.attempts, j.max_attempts
+            RETURNING j.id, j.asset_id, j.workspace_id, j.bucket_id, j.attempts, j.max_attempts
         )
         SELECT
             c.id AS job_id,
             c.asset_id,
-            c.user_id,
+            c.workspace_id AS user_id,
             c.bucket_id,
             c.attempts,
             c.max_attempts,
@@ -243,7 +246,7 @@ pub async fn claim_next_job(
         FROM claimed c
         JOIN media_assets a ON a.id = c.asset_id
         JOIN buckets b ON b.id = c.bucket_id
-        JOIN users u ON u.id = c.user_id
+        JOIN workspaces u ON u.id = c.workspace_id
         JOIN plans p ON p.id = u.plan_id
         "#,
     )
@@ -331,7 +334,7 @@ pub async fn claim_next_job(
 async fn claim_exhausted_stale_job(
     pool: &PgPool,
     worker_id: &str,
-) -> Result<Option<Uuid>, MediaError> {
+) -> Result<Option<(Uuid, i32)>, MediaError> {
     let row = sqlx::query(
         r#"
         WITH candidate AS (
@@ -339,17 +342,17 @@ async fn claim_exhausted_stale_job(
             FROM media_jobs j
             WHERE j.job_type = 'video_hls'
               AND j.status = 'processing'
-              AND j.locked_at < NOW() - INTERVAL '15 minutes'
+              AND j.locked_until < NOW()
               AND j.attempts >= j.max_attempts
             ORDER BY j.locked_at ASC
             FOR UPDATE OF j SKIP LOCKED
             LIMIT 1
         )
         UPDATE media_jobs j
-        SET locked_by = $1, locked_at = NOW()
+        SET locked_by = $1, locked_at = NOW(), locked_until = NOW() + INTERVAL '90 seconds'
         FROM candidate c
         WHERE j.id = c.id
-        RETURNING j.id
+        RETURNING j.id, j.attempts
         "#,
     )
     .bind(worker_id)
@@ -357,7 +360,7 @@ async fn claim_exhausted_stale_job(
     .await
     .map_err(|e| MediaError::Internal(format!("stale exhausted job check failed: {e}")))?;
 
-    Ok(row.and_then(|r| r.try_get("id").ok()))
+    Ok(row.and_then(|r| Some((r.try_get("id").ok()?, r.try_get("attempts").ok()?))))
 }
 
 /// Posts the completion or failure result for `job_id` to `apps/api` internal callback endpoint,
@@ -368,6 +371,16 @@ pub async fn post_job_completion(
     internal_secret: &str,
     job_id: Uuid,
     payload: &CompleteWorkerJobPayload,
+) -> Result<(), MediaError> {
+    post_attempt(http, api_internal_url, internal_secret, job_id, payload, 0).await
+}
+async fn post_attempt(
+    http: &reqwest::Client,
+    api_internal_url: &str,
+    internal_secret: &str,
+    job_id: Uuid,
+    payload: &CompleteWorkerJobPayload,
+    claim: i32,
 ) -> Result<(), MediaError> {
     let url = format!(
         "{}/api/internal/media/jobs/{}/complete",
@@ -383,6 +396,7 @@ pub async fn post_job_completion(
         match http
             .post(&url)
             .header("X-Zeno-Internal-Secret", internal_secret)
+            .header("X-Zeno-Claim-Attempt", claim)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.clone())
             .send()
@@ -448,7 +462,10 @@ pub async fn process_single_job(
 ) -> Result<(), MediaError> {
     let job_id = job.job_id;
     let job_id_str = job_id.to_string();
-    let temp_dir = TempJobDir::new(&config.media_tmp_dir, &job_id_str)?;
+    let temp_dir = TempJobDir::new(
+        &config.media_tmp_dir,
+        &format!("{}-{}", job_id_str, job.attempts),
+    )?;
 
     let hb_pool = pool.clone();
     let hb_worker = worker_id.to_string();
@@ -460,10 +477,10 @@ pub async fn process_single_job(
             if let Err(err) = sqlx::query(
                 r#"
                 UPDATE media_jobs
-                SET locked_at = NOW()
+                SET locked_at = NOW(), locked_until = NOW() + INTERVAL '90 seconds'
                 WHERE id = $1
                   AND status = 'processing'
-                  AND locked_by = $2
+                  AND locked_by = $2 AND locked_until>now()
                 "#,
             )
             .bind(job_id)
@@ -476,18 +493,22 @@ pub async fn process_single_job(
         }
     });
 
-    let outcome = execute_job_pipeline(config, s3, &job, &temp_dir.path).await;
+    let outcome = tokio::select! {
+        result=execute_job_pipeline(config,s3,&job,&temp_dir.path)=>result,
+        err=monitor_scratch(&config.media_tmp_dir)=>Err(err),
+    };
     heartbeat_handle.abort();
     let _ = heartbeat_handle.await;
 
     match outcome {
         Ok(payload) => {
-            post_job_completion(
+            post_attempt(
                 http,
                 &config.api_internal_url,
                 &config.media_internal_webhook_secret,
                 job_id,
                 &payload,
+                job.attempts,
             )
             .await?;
             tracing::info!(
@@ -512,8 +533,8 @@ pub async fn process_single_job(
                 let _ = sqlx::query(
                     r#"
                     UPDATE media_jobs
-                    SET status = 'pending', locked_by = NULL, locked_at = NULL, last_error = $2
-                    WHERE id = $1 AND locked_by = $3
+                    SET status = 'pending', locked_by = NULL, locked_at = NULL, locked_until = NULL, last_error = $2
+                    WHERE id = $1 AND locked_by = $3 AND status = 'processing' AND locked_until>now()
                     "#,
                 )
                 .bind(job_id)
@@ -526,12 +547,13 @@ pub async fn process_single_job(
 
             tracing::error!(%job_id, asset_id = %job.asset_id, error = %err, "video HLS job failed");
             let failed_payload = build_failed_payload(&err.to_string());
-            post_job_completion(
+            post_attempt(
                 http,
                 &config.api_internal_url,
                 &config.media_internal_webhook_secret,
                 job_id,
                 &failed_payload,
+                job.attempts,
             )
             .await?;
             Ok(())
@@ -557,12 +579,7 @@ async fn execute_job_pipeline(
         .get_object_to_file(&job.rustfs_bucket_name, &job.object_key, &source_path)
         .await?;
 
-    validate_video_limits(
-        downloaded_bytes,
-        0,
-        job.max_video_transcode_bytes,
-        None,
-    )?;
+    validate_video_limits(downloaded_bytes, 0, job.max_video_transcode_bytes, None)?;
 
     let prefix = read_file_prefix(&source_path, MAGIC_PREFIX_BYTES).await?;
     let detected = detect_magic_bytes(&prefix, Some(&job.object_key));
@@ -599,6 +616,11 @@ async fn execute_job_pipeline(
     .await?;
 
     let prefix_clean = job.derived_prefix.trim_end_matches('/');
+    if summary.total_bytes > 8 * 1024 * 1024 * 1024 {
+        return Err(MediaError::PayloadTooLarge(
+            "derived output exceeds job limit".into(),
+        ));
+    }
     for file in &summary.files {
         let dest_key = if prefix_clean.is_empty() {
             file.rel_path.clone()
@@ -665,11 +687,14 @@ pub async fn serve(config: AppConfig) -> Result<(), MediaError> {
     tokio::fs::create_dir_all(&config.media_tmp_dir).await?;
 
     let max_pg_conns = (config.worker_concurrency as u32).saturating_add(4).max(8);
+    crate::config::video_encoder()?;
     let pool = PgPoolOptions::new()
         .max_connections(max_pg_conns)
         .connect(&config.database_url)
         .await
-        .map_err(|e| MediaError::Internal(format!("worker failed to connect to PostgreSQL: {e}")))?;
+        .map_err(|e| {
+            MediaError::Internal(format!("worker failed to connect to PostgreSQL: {e}"))
+        })?;
 
     let redis_client = match redis::Client::open(config.redis_url.as_str()) {
         Ok(client) => Some(client),
@@ -685,7 +710,12 @@ pub async fn serve(config: AppConfig) -> Result<(), MediaError> {
         .timeout(Duration::from_secs(30))
         .build()?;
 
-    let worker_id = format!("zeno-media-worker-{}-{}", std::process::id(), Uuid::new_v4());
+    let worker_id = format!(
+        "zeno-media-worker-{}-{}",
+        std::process::id(),
+        Uuid::new_v4()
+    );
+    cleanup_stale(&pool, &config.media_tmp_dir).await?;
     let semaphore = Arc::new(Semaphore::new(config.worker_concurrency));
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
@@ -724,13 +754,15 @@ pub async fn serve(config: AppConfig) -> Result<(), MediaError> {
             break;
         }
 
-        if let Ok(Some(stale_job_id)) = claim_exhausted_stale_job(&pool, &worker_id).await {
-            let _ = post_job_completion(
+        if let Ok(Some((stale_job_id, claim))) = claim_exhausted_stale_job(&pool, &worker_id).await
+        {
+            let _ = post_attempt(
                 &http,
                 &config.api_internal_url,
                 &config.media_internal_webhook_secret,
                 stale_job_id,
                 &build_failed_payload("worker lock expired after exceeding max attempts"),
+                claim,
             )
             .await;
             drop(permit);
@@ -843,4 +875,72 @@ fn truncate_chars(s: &str, max_chars: usize) -> &str {
         Some((idx, _)) => &s[..idx],
         None => s,
     }
+}
+
+async fn cleanup_stale(pool: &PgPool, base: &Path) -> Result<(), MediaError> {
+    let mut entries = tokio::fs::read_dir(base).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        if !entry.file_type().await?.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some((raw, attempt)) = name.rsplit_once('-') else {
+            continue;
+        };
+        let (Ok(id), Ok(n)) = (Uuid::parse_str(raw), attempt.parse::<i32>()) else {
+            continue;
+        };
+        let stale=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM media_jobs WHERE id=$1 AND (attempts>$2 OR status IN ('completed','failed','cancelled')))")
+            .bind(id).bind(n).fetch_one(pool).await.map_err(|_|MediaError::Internal("scratch lease check failed".into()))?;
+        if stale {
+            tokio::fs::remove_dir_all(entry.path()).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn scratch_size(root: &Path, limit: u64) -> Result<u64, MediaError> {
+    let mut dirs = vec![root.to_path_buf()];
+    let mut total = 0u64;
+    while let Some(dir) = dirs.pop() {
+        let mut entries = tokio::fs::read_dir(dir).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let kind = entry.file_type().await?;
+            if kind.is_dir() {
+                dirs.push(entry.path())
+            } else if kind.is_file() {
+                total = total.saturating_add(entry.metadata().await?.len());
+                if total > limit {
+                    return Err(MediaError::PayloadTooLarge(
+                        "scratch budget exceeded".into(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(total)
+}
+async fn monitor_scratch(root: &Path) -> MediaError {
+    let limit = std::env::var("MEDIA_SCRATCH_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(16u64 << 30);
+    loop {
+        if let Err(e) = scratch_size(root, limit).await {
+            return e;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+#[tokio::test]
+async fn scratch_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let guard = TempJobDir::new(tmp.path(), "test-1").unwrap();
+    tokio::fs::write(guard.path.join("test"), b"abc")
+        .await
+        .unwrap();
+    assert!(scratch_size(tmp.path(), 2).await.is_err());
+    drop(guard);
+    assert_eq!(scratch_size(tmp.path(), 2).await.unwrap(), 0);
 }

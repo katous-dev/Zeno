@@ -148,3 +148,8 @@ ALTER TABLE access_keys ADD COLUMN created_by_user_id uuid REFERENCES users ON D
 ALTER TABLE media_api_keys ADD COLUMN created_by_user_id uuid REFERENCES users ON DELETE SET NULL;
 ALTER TABLE access_keys ADD COLUMN request_id bytea;
 CREATE UNIQUE INDEX access_request ON access_keys(workspace_id,request_id) WHERE request_id IS NOT NULL;
+ALTER TABLE media_assets ADD COLUMN upload_complete boolean NOT NULL DEFAULT false,
+ ADD COLUMN transcode_requested boolean NOT NULL DEFAULT false;
+ALTER TABLE media_jobs ADD COLUMN reserved_bytes bigint NOT NULL DEFAULT 0 CHECK(reserved_bytes>=0),
+ ADD COLUMN result_hash bytea;
+CREATE UNIQUE INDEX media_source ON media_assets(bucket_id,object_key) WHERE upload_complete AND superseded_at IS NULL AND deleted_at IS NULL;
