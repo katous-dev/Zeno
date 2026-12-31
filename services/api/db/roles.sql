@@ -25,3 +25,6 @@ GRANT SELECT(id,workspace_id,status,expires_at,revoked_at) ON access_keys TO zen
 GRANT SELECT(id,status,workspace_id,locked_until) ON media_jobs TO zeno_ops;
 GRANT SELECT(id,status,expires_at) ON upload_reservations TO zeno_ops;
 GRANT SELECT(generation,workspace_id,lease_until,aggregate_id) ON outbox_jobs TO zeno_ops;
+GRANT SELECT(rustfs_iam_user,storage_prefix) ON workspaces TO zeno_ops;
+GRANT SELECT(access_key_id) ON access_keys TO zeno_ops;
+GRANT SELECT(derived_bucket,derived_prefix,hls_status,deleted_at,superseded_at) ON media_assets TO zeno_ops;

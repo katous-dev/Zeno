@@ -107,6 +107,12 @@ func TestSuspend(t *testing.T) {
 	if res.StatusCode != 403 {
 		t.Fatal("public", res.StatusCode)
 	}
+	bs.ScanUsage(ctx, func() { t.Fatal("suspended scan failed") })
+	must(p.QueryRow(ctx, "SELECT synced_used_bytes>0 FROM buckets WHERE id=$1", b.ID).Scan(&ok))
+	if !ok {
+		t.Fatal("suspended usage not reconciled")
+	}
+	put(403)
 	must(s.change(ctx, actor, target, false))
 	put(403)
 	if current, e := s.Current(ctx, j); e != nil || current {

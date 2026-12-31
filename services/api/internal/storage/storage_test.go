@@ -71,6 +71,22 @@ func TestRustFS(t *testing.T) {
 	must("bucket", sdk(root).Create(ctx, b))
 	must("quota", admin.Quota(ctx, b, 1<<20))
 	must("issue", admin.Issue(ctx, i, child, b, "read_write", nil))
+	{
+		users, err := admin.Principals(ctx)
+		must("inventory", err)
+		policyOK, keysOK, err := admin.Matches(ctx, i.ID, i.Prefix, false, map[string]bool{child.ID: true}, users[i.ID])
+		must("read IAM", err)
+		quotaOK, err := admin.MatchesQuota(ctx, b, 1<<20)
+		must("read quota", err)
+		if !policyOK || !keysOK || !quotaOK {
+			t.Fatalf("policy=%t keys=%t quota=%t", policyOK, keysOK, quotaOK)
+		}
+		_, keysOK, err = admin.Matches(ctx, i.ID, i.Prefix, false, map[string]bool{}, users[i.ID])
+		must("drift", err)
+		if keysOK {
+			t.Fatal("untracked key missed")
+		}
+	}
 	sign := sdk(i)
 	put, e := sign.Put(ctx, b, k, 3, time.Minute)
 	must("put", e)

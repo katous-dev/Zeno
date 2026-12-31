@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"time"
-	"zeno.local/api/internal/queries"
+
 	"zeno.local/api/internal/worker"
 )
 
@@ -74,31 +74,33 @@ func (s *Service) Run(ctx context.Context, report func()) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			rows, e := s.Pool.Query(ctx, "SELECT personal_user_id FROM workspaces WHERE status='active' AND deleted_at IS NULL AND is_personal")
-			if e != nil {
-				report()
-				continue
-			}
-			ids, e := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-			if e != nil {
-				report()
-				continue
-			}
-			for _, id := range ids {
-				if ctx.Err() != nil {
-					return
-				}
-				a, e := queries.New(s.Pool).Personal(ctx, id)
-				if e != nil {
-					continue
-				}
-				scan, cancel := context.WithTimeout(ctx, 4*time.Minute)
-				e = s.Sync(scan, a)
-				cancel()
-				if e != nil && !errors.Is(e, worker.Busy) {
-					report()
-				}
-			}
+			s.ScanUsage(ctx, report)
+		}
+	}
+}
+
+// ScanUsage refreshes storage accounting independently of tenant login status.
+func (s *Service) ScanUsage(ctx context.Context, report func()) {
+	rows, e := s.Pool.Query(ctx, "SELECT personal_user_id,id FROM workspaces WHERE status IN ('active','suspended') AND deleted_at IS NULL AND is_personal")
+	if e != nil {
+		report()
+		return
+	}
+	ids, e := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ User, Workspace uuid.UUID }])
+	if e != nil {
+		report()
+		return
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		a := Actor{UserID: id.User, WorkspaceID: id.Workspace}
+		scan, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		e = s.Sync(scan, a)
+		cancel()
+		if e != nil && !errors.Is(e, worker.Busy) {
+			report()
 		}
 	}
 }

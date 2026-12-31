@@ -2,3 +2,6 @@ Admin controls, suspension, quota, audit and operational commands
 11.01–07 TestSuspend on real RustFS. Forced admin failure preserves lock and session revocation, outbox retry blocks old URL and anonymous read, unsuspend rotates principal. Audit and quota checked.
 11.08–11 Housekeeping, report, approved repair and status. 11.09 remote IAM and policy inventory still incomplete.
 go test -race -count=1 -p 1 ./... and go vet passed, 18 packages. Parallel packages sharing RustFS intermittently time out waiting for quota, including a trial with 45s. Kept 10s fail closed.
+11.09 follow-up. Read-only ops compared quota and usage, IAM status, policy statements, key IDs/status and HLS master presence on isolated RustFS. No secrets logged. Non-owner zeno_ops exercised by E2E. No auto-repair. This does not compare every HLS segment or verify every key scope.
+Seed provisions the stable admin IAM identity after PG commit. Reconciliation reported infra_pending=0, key_review=0, iam_review=0, media_review=0. One usage mismatch before the 5 min scan. TestSuspend now runs ScanUsage on the suspended workspace, confirms nonzero usage and rechecks HTTP 403.
+Full Go race/vet passed 18 packages before follow-up. Targeted race/vet ops, storage, seed, buckets and admin passed after changes.
