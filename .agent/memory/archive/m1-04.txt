@@ -1,0 +1,4 @@
+RustFS 1.0.4 adapters, scoped signing and revocation
+04.01–06 TestPolicies/TestRustFS SigV4, health, repeated provisioning, child scopes, cross-workspace and derived writes denied.
+04.07–10 tracker ready, direct 2 MiB write on 1 MiB quota rejected InvalidRequest mapped to QUOTA_EXCEEDED. Workspace GET PUT UploadPart and child GET 200 before deny/disable/child deletion then 403. Test driver only. End-to-end suspend remains 11/12.
+Postgres 16 and isolated RustFS with go test -race -count=1 ./... and go vet ./... passed.

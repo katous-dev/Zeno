@@ -87,7 +87,7 @@ Mẫu cấu trúc tổng hợp từ TypeScript, không phải capture mạng. Ch
 200 · `{ id: string; email: string; fullName: string; role: "user" | "super_admin"; status: "active"; bucketPrefix: string; planId: string; customStorageBytes: number | null; isOverQuota: boolean; createdAt: Date; }`
 
 ```json
-{"id":"example","email":"example","fullName":"example","role":"user","status":"active","bucketPrefix":"example","planId":"example","customStorageBytes":null,"isOverQuota":false,"createdAt":{"toString":{},"toDateString":{},"toTimeString":{},"toLocaleString":{},"toLocaleDateString":{},"toLocaleTimeString":{},"valueOf":{},"getTime":{},"getFullYear":{},"getUTCFullYear":{},"getMonth":{},"getUTCMonth":{},"getDate":{},"getUTCDate":{},"getDay":{},"getUTCDay":{},"getHours":{},"getUTCHours":{},"getMinutes":{},"getUTCMinutes":{},"getSeconds":{},"getUTCSeconds":{},"getMilliseconds":{},"getUTCMilliseconds":{},"getTimezoneOffset":{},"setTime":{},"setMilliseconds":{},"setUTCMilliseconds":{},"setSeconds":{},"setUTCSeconds":{},"setMinutes":{},"setUTCMinutes":{},"setHours":{},"setUTCHours":{},"setDate":{},"setUTCDate":{},"setMonth":{},"setUTCMonth":{},"setFullYear":{},"setUTCFullYear":{},"toUTCString":{},"toISOString":{},"toJSON":{},"__@toPrimitive@2526":{}}}
+{"id":"example","email":"example","fullName":"example","role":"user","status":"active","bucketPrefix":"example","planId":"example","customStorageBytes":null,"isOverQuota":false,"createdAt":"2026-12-31T00:00:00.000Z"}
 ```
 
 401 U
@@ -307,7 +307,7 @@ Mẫu cấu trúc tổng hợp từ TypeScript, không phải capture mạng. Ch
 200 · `{ verified: boolean; message: string; }`
 
 ```json
-{"verified":false,"message":"example"}
+{"verified":true,"message":"example"}
 ```
 
 500 E
