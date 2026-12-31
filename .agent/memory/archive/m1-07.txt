@@ -1,0 +1,5 @@
+Bucket allocation, RustFS configuration and usage snapshots
+07.01–05 TestLifecycle two 60 GiB requests under 100 GiB, collision and cleanup, private creation, workspace isolation. NestJS returns all buckets with null cursor.
+07.06–09 Public/private, invalidation callback, distinct CORS, simulated scan failure retains previous timestamp, reduction below usage rejected. Five-minute scan scheduled.
+07.10–12 Nonempty delete refused, empty and delete at simulated 5 percent, separate upload/critical thresholds. Live RustFS and PostgreSQL. Final disk pressure tests on Ubuntu remain outstanding.
+go test -race -count=1 ./... and go vet ./... passed.

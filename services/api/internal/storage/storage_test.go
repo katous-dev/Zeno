@@ -152,3 +152,32 @@ func TestRustFS(t *testing.T) {
 	request("after part", "PUT", part, 403)
 	request("after child", "GET", childGet, 403)
 }
+func TestBucket(t *testing.T) {
+	ep := os.Getenv("TEST_RUSTFS_URL")
+	if ep == "" {
+		t.Skip("requires RustFS")
+	}
+	s := NewS3(ep, ep, "us-east-1", Identity{ID: "zenotest", Secret: os.Getenv("TEST_RUSTFS_SECRET")})
+	b := "u" + random(4) + "-test"
+	ctx := t.Context()
+	if absent, e := s.Absent(ctx, b); e != nil || !absent {
+		t.Fatal("head", e)
+	}
+	for _, v := range []struct {
+		name string
+		do   func() error
+	}{
+		{"create", func() error { return s.Create(ctx, b) }},
+		{"private", func() error { return s.Access(ctx, b, false) }},
+		{"cors", func() error { return s.CORS(ctx, b, []string{"http://localhost:3000"}) }},
+		{"lifecycle", func() error { return s.Lifecycle(ctx, b) }},
+		{"public", func() error { return s.Access(ctx, b, true) }},
+		{"block", func() error { return s.Access(ctx, b, false) }},
+		{"empty", func() error { return s.Empty(ctx, b) }},
+		{"remove", func() error { return s.Remove(ctx, b) }},
+	} {
+		if e := v.do(); e != nil {
+			t.Fatal(v.name, e)
+		}
+	}
+}

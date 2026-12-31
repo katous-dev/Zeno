@@ -26,7 +26,7 @@ func safe(err error) error {
 		switch api.ErrorCode() {
 		case "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch":
 			return Denied
-		case "NoSuchKey", "NoSuchBucket", "NoSuchUpload":
+		case "NotFound", "NoSuchKey", "NoSuchBucket", "NoSuchUpload":
 			return Missing
 		}
 	}
