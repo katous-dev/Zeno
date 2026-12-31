@@ -1,0 +1,53 @@
+[package]
+name = "zeno-media"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "zeno_media"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zeno-media"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = "0.1"
+aws-credential-types = "1.2"
+aws-sigv4 = "1.2"
+axum = "0.8"
+base64 = "0.22"
+bytes = "1"
+clap = { version = "4", features = ["derive", "env"] }
+fast_image_resize = "5"
+hex = "0.4"
+hmac = "0.12"
+http = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+kamadak-exif = "0.6"
+md-5 = "0.10"
+percent-encoding = "2"
+quick-xml = "0.37"
+ravif = { version = "0.11", default-features = false, features = ["threading"] }
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+rgb = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "json"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+webp = "0.3"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"

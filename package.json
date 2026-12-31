@@ -1,0 +1,31 @@
+{
+  "name": "rustfs-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.28.6",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "infra:up": "docker compose -f infra/docker-compose.dev.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.dev.yml down",
+    "db:migrate": "pnpm --filter @rustfs-cloud/api db:migrate",
+    "db:seed": "pnpm --filter @rustfs-cloud/api db:seed",
+    "db:setup": "pnpm --filter @rustfs-cloud/api db:migrate && pnpm --filter @rustfs-cloud/api db:seed",
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test:e2e": "pnpm --filter @rustfs-cloud/shared build && playwright test",
+    "prod:up": "docker compose -f infra/docker-compose.prod.yml --env-file .env.prod up -d --build",
+    "prod:down": "docker compose -f infra/docker-compose.prod.yml down"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "^3.1175.0",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.20.5",
+    "turbo": "^2.5.0",
+    "typescript": "^5.8.2"
+  }
+}

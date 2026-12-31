@@ -1,0 +1,1783 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RustFS Cloud Admin — Material Design 3 Preview</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      --md-surface: #f8f9fc;
+      --md-surface-low: #f1f4f9;
+      --md-surface-container: #e9eef6;
+      --md-surface-high: #dfe5f0;
+      --md-card: #ffffff;
+      --md-on-surface: #1f1f1f;
+      --md-on-surface-variant: #444746;
+      --md-outline: #747775;
+      --md-outline-variant: #dde2ea;
+      --md-primary: #1a73e8;
+      --md-on-primary: #ffffff;
+      --md-primary-container: #d3e3fd;
+      --md-on-primary-container: #041e49;
+      --md-success: #146c2e;
+      --md-success-container: #c4eed0;
+      --md-warning: #9a5b00;
+      --md-warning-container: #ffdf9e;
+      --md-error: #b3261e;
+      --md-error-container: #f9dedc;
+      --md-scrim: rgba(15, 23, 42, 0.32);
+    }
+
+    html.dark {
+      --md-surface: #131314;
+      --md-surface-low: #1b1c1f;
+      --md-surface-container: #222428;
+      --md-surface-high: #2b2d32;
+      --md-card: #1b1c1f;
+      --md-on-surface: #e3e3e3;
+      --md-on-surface-variant: #c4c7c5;
+      --md-outline: #8e918f;
+      --md-outline-variant: #33363c;
+      --md-primary: #8ab4f8;
+      --md-on-primary: #062e6f;
+      --md-primary-container: #0842a0;
+      --md-on-primary-container: #d3e3fd;
+      --md-success: #6dd58c;
+      --md-success-container: #0f5223;
+      --md-warning: #fbbc04;
+      --md-warning-container: #5c3a00;
+      --md-error: #f2b8b5;
+      --md-error-container: #8c1d18;
+      --md-scrim: rgba(0, 0, 0, 0.56);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: var(--md-surface);
+      color: var(--md-on-surface);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .font-mono-tech {
+      font-family: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
+    }
+
+    .md-card {
+      background-color: var(--md-card);
+      border: 1px solid var(--md-outline-variant);
+      border-radius: 20px;
+    }
+
+    .md-tonal-card {
+      background-color: var(--md-surface-low);
+      border-radius: 20px;
+    }
+
+    .md-btn-primary {
+      background-color: var(--md-primary);
+      color: var(--md-on-primary);
+      border-radius: 9999px;
+      font-weight: 500;
+      transition: filter 150ms ease, transform 100ms ease;
+    }
+    .md-btn-primary:hover { filter: brightness(0.95); }
+    .md-btn-primary:active { transform: scale(0.98); }
+
+    .md-btn-tonal {
+      background-color: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      border-radius: 9999px;
+      font-weight: 500;
+      transition: filter 150ms ease;
+    }
+    .md-btn-tonal:hover { filter: brightness(0.96); }
+
+    .md-btn-outlined {
+      background-color: transparent;
+      color: var(--md-on-surface);
+      border: 1px solid var(--md-outline-variant);
+      border-radius: 9999px;
+      font-weight: 500;
+      transition: background-color 150ms ease;
+    }
+    .md-btn-outlined:hover { background-color: var(--md-surface-container); }
+
+    .md-nav-item {
+      border-radius: 9999px;
+      color: var(--md-on-surface-variant);
+      font-weight: 500;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .md-nav-item:hover {
+      background-color: var(--md-surface-container);
+      color: var(--md-on-surface);
+    }
+    .md-nav-item.active {
+      background-color: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+    }
+
+    .md-input {
+      background-color: var(--md-surface-low);
+      border: 1px solid var(--md-outline-variant);
+      color: var(--md-on-surface);
+      border-radius: 12px;
+      outline: none;
+      transition: border-color 150ms ease;
+    }
+    .md-input:focus { border-color: var(--md-primary); }
+
+    .md-row {
+      border-bottom: 1px solid var(--md-outline-variant);
+      transition: background-color 120ms ease;
+    }
+    .md-row:last-child { border-bottom: none; }
+    .md-row:hover { background-color: var(--md-surface-low); }
+    .md-row.selected { background-color: var(--md-surface-container); }
+
+    .chip-success { background-color: var(--md-success-container); color: var(--md-success); }
+    .chip-warning { background-color: var(--md-warning-container); color: var(--md-warning); }
+    .chip-error { background-color: var(--md-error-container); color: var(--md-error); }
+    .chip-neutral { background-color: var(--md-surface-container); color: var(--md-on-surface-variant); }
+    .chip-primary { background-color: var(--md-primary-container); color: var(--md-on-primary-container); }
+
+    .drop-active {
+      outline: 2px dashed var(--md-primary);
+      outline-offset: -4px;
+      background-color: var(--md-surface-container) !important;
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--md-outline-variant); border-radius: 9999px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- App Shell -->
+  <div class="flex min-h-screen w-full overflow-x-hidden">
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="mobile-backdrop" class="fixed inset-0 z-30 hidden lg:hidden" style="background: var(--md-scrim);"></div>
+
+    <!-- Left Navigation Rail / Sidebar -->
+    <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col justify-between p-3 transition-transform duration-200 -translate-x-full lg:translate-x-0" style="background-color: var(--md-surface-low); border-right: 1px solid var(--md-outline-variant);">
+      <div>
+        <!-- Brand Header -->
+        <div class="flex items-center justify-between px-3 py-2.5 mb-3">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center" style="background-color: var(--md-primary); color: var(--md-on-primary);">
+              <i data-lucide="boxes" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <div class="text-sm font-semibold tracking-tight leading-tight">RustFS Cloud</div>
+              <div class="text-[11px] font-mono-tech" style="color: var(--md-on-surface-variant);">S3 Control Plane</div>
+            </div>
+          </div>
+          <button id="btn-close-sidebar" class="lg:hidden p-1.5 rounded-full hover:opacity-80" aria-label="Đóng menu">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- User Portal Navigation -->
+        <div class="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider" style="color: var(--md-on-surface-variant);">User Portal</div>
+        <nav class="space-y-1 mb-5" id="nav-user">
+          <button data-nav="overview" class="md-nav-item active w-full flex items-center gap-3 px-3.5 py-2.5 text-sm text-left">
+            <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0"></i>
+            <span>Tổng quan</span>
+          </button>
+          <button data-nav="buckets" class="md-nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-sm text-left">
+            <i data-lucide="database" class="w-4 h-4 shrink-0"></i>
+            <span>Buckets</span>
+            <span id="badge-bucket-count" class="ml-auto text-xs px-2 py-0.5 rounded-full chip-neutral">3</span>
+          </button>
+          <button data-nav="browser" class="md-nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-sm text-left">
+            <i data-lucide="folder-open" class="w-4 h-4 shrink-0"></i>
+            <span>Object Browser</span>
+          </button>
+          <button data-nav="keys" class="md-nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-sm text-left">
+            <i data-lucide="key-round" class="w-4 h-4 shrink-0"></i>
+            <span>Access Keys</span>
+          </button>
+        </nav>
+
+        <!-- Super Admin Navigation -->
+        <div id="admin-nav-section">
+          <div class="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider flex items-center justify-between" style="color: var(--md-on-surface-variant);">
+            <span>Super Admin</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded-full chip-primary">Admin</span>
+          </div>
+          <nav class="space-y-1" id="nav-admin">
+            <button data-nav="admin-system" class="md-nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-sm text-left">
+              <i data-lucide="server" class="w-4 h-4 shrink-0"></i>
+              <span>Tổng quan cụm</span>
+            </button>
+            <button data-nav="admin-tenants" class="md-nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-sm text-left">
+              <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
+              <span>Quản lý Tenants</span>
+            </button>
+            <button data-nav="admin-audit" class="md-nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-sm text-left">
+              <i data-lucide="scroll-text" class="w-4 h-4 shrink-0"></i>
+              <span>Audit Logs</span>
+            </button>
+          </nav>
+        </div>
+      </div>
+
+      <!-- Sidebar Footer: Plan Quota Summary & Role Switcher -->
+      <div class="space-y-2.5 pt-3" style="border-top: 1px solid var(--md-outline-variant);">
+        <div class="p-3 rounded-2xl" style="background-color: var(--md-card); border: 1px solid var(--md-outline-variant);">
+          <div class="flex items-center justify-between text-xs mb-1.5">
+            <span class="font-medium">Gói Pro (100 GB)</span>
+            <span id="sidebar-quota-pct" class="font-mono-tech font-medium">64%</span>
+          </div>
+          <div class="w-full h-2 rounded-full overflow-hidden" style="background-color: var(--md-surface-container);">
+            <div id="sidebar-quota-bar" class="h-full rounded-full transition-all duration-300" style="width: 64%; background-color: var(--md-success);"></div>
+          </div>
+          <div id="sidebar-quota-text" class="text-[11px] mt-1.5" style="color: var(--md-on-surface-variant);">64.2 GB / 100 GB đã dùng</div>
+        </div>
+
+        <div class="flex items-center justify-between px-2 py-1 text-xs">
+          <span style="color: var(--md-on-surface-variant);">Vai trò xem thử:</span>
+          <button id="btn-toggle-role" class="px-2.5 py-1 rounded-full text-[11px] font-medium chip-primary cursor-pointer">
+            Super Admin
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Top Bar -->
+      <header class="sticky top-0 z-20 h-16 px-4 lg:px-6 flex items-center justify-between gap-3" style="background-color: var(--md-surface); border-bottom: 1px solid var(--md-outline-variant);">
+        <div class="flex items-center gap-3 flex-1 max-w-xl">
+          <button id="btn-open-sidebar" class="lg:hidden p-2 rounded-full hover:opacity-80" style="background-color: var(--md-surface-low);" aria-label="Mở menu">
+            <i data-lucide="menu" class="w-5 h-5"></i>
+          </button>
+          <!-- M3 Pill Search Bar -->
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" style="color: var(--md-on-surface-variant);"></i>
+            <input id="global-search" type="text" placeholder="Tìm nhanh bucket, object hoặc access key..." class="w-full pl-10 pr-4 py-2 text-sm rounded-full outline-none transition-colors" style="background-color: var(--md-surface-low); color: var(--md-on-surface); border: 1px solid transparent;" />
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btn-theme-toggle" class="p-2.5 rounded-full transition-colors" style="background-color: var(--md-surface-low); color: var(--md-on-surface);" title="Đổi Light / Dark mode" aria-label="Đổi giao diện sáng tối">
+            <i id="icon-theme" data-lucide="moon" class="w-4 h-4"></i>
+          </button>
+          <div class="hidden sm:flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-full" style="background-color: var(--md-surface-low);">
+            <div class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold" style="background-color: var(--md-primary-container); color: var(--md-on-primary-container);">GH</div>
+            <div class="leading-tight">
+              <div class="text-xs font-medium">Gia Hưng</div>
+              <div class="text-[10px] font-mono-tech" style="color: var(--md-on-surface-variant);">u_9f8a2b1c</div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Workspace Body: Main View + Optional Right Side Sheet Inspector -->
+      <div class="flex-1 flex min-w-0 relative">
+        <main id="main-content" class="flex-1 p-4 lg:p-6 min-w-0 overflow-y-auto"></main>
+
+        <!-- Right Side Sheet (Object / Bucket Inspector) -->
+        <aside id="inspector-drawer" class="hidden w-full sm:w-80 lg:w-96 shrink-0 flex-col p-5 overflow-y-auto fixed sm:static inset-y-0 right-0 z-30" style="background-color: var(--md-card); border-left: 1px solid var(--md-outline-variant);">
+          <div class="flex items-center justify-between pb-3 mb-4" style="border-bottom: 1px solid var(--md-outline-variant);">
+            <div class="flex items-center gap-2 min-w-0">
+              <i data-lucide="panel-right" class="w-4 h-4 shrink-0" style="color: var(--md-primary);"></i>
+              <h3 id="inspector-title" class="text-sm font-semibold truncate">Chi tiết đối tượng</h3>
+            </div>
+            <button id="btn-close-inspector" class="p-1.5 rounded-full hover:opacity-80" style="background-color: var(--md-surface-low);" aria-label="Đóng bảng chi tiết">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <div id="inspector-body" class="space-y-4 text-sm flex-1"></div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Upload Queue (Bottom-Right, Google Drive style) -->
+  <div id="upload-queue" class="hidden fixed bottom-4 right-4 z-40 w-80 sm:w-96 md-card shadow-lg overflow-hidden">
+    <div class="flex items-center justify-between px-4 py-3" style="background-color: var(--md-surface-container);">
+      <div class="flex items-center gap-2 text-xs font-semibold">
+        <i data-lucide="upload-cloud" class="w-4 h-4" style="color: var(--md-primary);"></i>
+        <span id="upload-queue-header">Đang tải lên (Multipart)</span>
+      </div>
+      <div class="flex items-center gap-1">
+        <button id="btn-toggle-queue" class="p-1 rounded-full hover:opacity-75" aria-label="Thu gọn hàng đợi">
+          <i data-lucide="chevron-down" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-close-queue" class="p-1 rounded-full hover:opacity-75" aria-label="Đóng hàng đợi">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+    <div id="upload-queue-list" class="max-h-56 overflow-y-auto divide-y" style="border-color: var(--md-outline-variant);"></div>
+  </div>
+
+  <!-- Reusable M3 Modal Container -->
+  <div id="modal-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" style="background: var(--md-scrim);">
+    <div class="w-full max-w-md md-card p-6 space-y-4 shadow-xl" id="modal-box">
+      <div class="flex items-center justify-between">
+        <h3 id="modal-title" class="text-base font-semibold">Tiêu đề</h3>
+        <button id="btn-close-modal" class="p-1.5 rounded-full" style="background-color: var(--md-surface-low);" aria-label="Đóng hộp thoại">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="modal-body" class="space-y-3 text-sm"></div>
+      <div id="modal-footer" class="flex items-center justify-end gap-2 pt-2"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full text-xs font-medium shadow-md flex items-center gap-2" style="background-color: var(--md-on-surface); color: var(--md-surface);">
+    <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+    <span id="toast-msg">Đã sao chép</span>
+  </div>
+
+  <!-- Hidden File Input for Object Browser Upload -->
+  <input id="file-upload-input" type="file" multiple class="hidden" />
+
+  <script>
+    // =========================================================
+    // 1. IN-MEMORY STATE (Realistic MVP Data)
+    // =========================================================
+    const USER_PREFIX = 'u9f8a2b1c-';
+    const PLAN_LIMIT_GB = 100;
+
+    const state = {
+      view: 'overview', // overview | buckets | browser | keys | admin-system | admin-tenants | admin-audit
+      role: 'super_admin', // user | super_admin
+      dark: false,
+      search: '',
+      activeBucketId: 'b1',
+      currentPath: [], // e.g. ['banners']
+      selectedObjectIds: new Set(),
+      inspectorItem: null,
+      uploadQueue: [],
+      uploadQueueCollapsed: false,
+
+      buckets: [
+        {
+          id: 'b1',
+          displayName: 'media',
+          rustfsName: 'u9f8a2b1c-media',
+          quotaGb: 50,
+          usedGb: 38.4,
+          objectCount: 1248,
+          isPublicRead: true,
+          publicAccessBlock: false,
+          createdAt: '2026-10-12'
+        },
+        {
+          id: 'b2',
+          displayName: 'backups-db',
+          rustfsName: 'u9f8a2b1c-backups-db',
+          quotaGb: 30,
+          usedGb: 22.8,
+          objectCount: 94,
+          isPublicRead: false,
+          publicAccessBlock: true,
+          createdAt: '2026-10-28'
+        },
+        {
+          id: 'b3',
+          displayName: 'invoices-pdf',
+          rustfsName: 'u9f8a2b1c-invoices-pdf',
+          quotaGb: 10,
+          usedGb: 3.0,
+          objectCount: 412,
+          isPublicRead: false,
+          publicAccessBlock: true,
+          createdAt: '2026-11-10'
+        }
+      ],
+
+      objectsByBucket: {
+        b1: [
+          { id: 'o1', name: 'banners', type: 'folder', path: [], sizeBytes: 0, updatedAt: '2026-11-20 14:22' },
+          { id: 'o2', name: 'avatars', type: 'folder', path: [], sizeBytes: 0, updatedAt: '2026-11-19 09:10' },
+          { id: 'o3', name: 'hero-landing-2026.webp', type: 'file', mime: 'image/webp', path: [], sizeBytes: 1843200, updatedAt: '2026-11-21 16:45' },
+          { id: 'o4', name: 'product-catalog-q4.pdf', type: 'file', mime: 'application/pdf', path: [], sizeBytes: 6420100, updatedAt: '2026-11-21 11:05' },
+          { id: 'o5', name: 'promo-reel-1080p.mp4', type: 'file', mime: 'video/mp4', path: [], sizeBytes: 48234496, updatedAt: '2026-11-18 20:30' },
+          { id: 'o6', name: 'black-friday-hero.png', type: 'file', mime: 'image/png', path: ['banners'], sizeBytes: 2450120, updatedAt: '2026-11-20 14:22' },
+          { id: 'o7', name: 'mobile-top-strip.webp', type: 'file', mime: 'image/webp', path: ['banners'], sizeBytes: 512400, updatedAt: '2026-11-20 14:20' },
+          { id: 'o8', name: 'user-default.png', type: 'file', mime: 'image/png', path: ['avatars'], sizeBytes: 148200, updatedAt: '2026-11-19 09:10' }
+        ],
+        b2: [
+          { id: 'o21', name: 'pg-dump-2026-11-21.sql.gz', type: 'file', mime: 'application/gzip', path: [], sizeBytes: 142606336, updatedAt: '2026-11-21 02:00' },
+          { id: 'o22', name: 'pg-dump-2026-11-20.sql.gz', type: 'file', mime: 'application/gzip', path: [], sizeBytes: 139460608, updatedAt: '2026-11-20 02:00' }
+        ],
+        b3: [
+          { id: 'o31', name: 'INV-2026-1101.pdf', type: 'file', mime: 'application/pdf', path: [], sizeBytes: 342100, updatedAt: '2026-11-15 08:40' },
+          { id: 'o32', name: 'INV-2026-1102.pdf', type: 'file', mime: 'application/pdf', path: [], sizeBytes: 298400, updatedAt: '2026-11-16 10:12' }
+        ]
+      },
+
+      accessKeys: [
+        {
+          id: 'k1',
+          name: 'Next.js Production Upload',
+          accessKeyId: 'RFSK_9F8A2B1C7E4D01',
+          scope: 'read_write',
+          bucketId: 'b1',
+          status: 'active',
+          expiresAt: '2027-02-20',
+          createdAt: '2026-11-01'
+        },
+        {
+          id: 'k2',
+          name: 'Nightly Backup Cron',
+          accessKeyId: 'RFSK_9F8A2B1C3A9012',
+          scope: 'write_only',
+          bucketId: 'b2',
+          status: 'active',
+          expiresAt: '2027-05-01',
+          createdAt: '2026-11-05'
+        },
+        {
+          id: 'k3',
+          name: 'Staging Read-Only',
+          accessKeyId: 'RFSK_9F8A2B1C8B4429',
+          scope: 'read_only',
+          bucketId: null,
+          status: 'expired',
+          expiresAt: '2026-11-15',
+          createdAt: '2026-10-01'
+        }
+      ],
+
+      tenants: [
+        { id: 't1', name: 'Gia Hưng', email: 'hung@rustfs-cloud.dev', iamUser: 'u_9f8a2b1c', plan: 'Pro', usedGb: 64.2, limitGb: 100, buckets: 3, status: 'active' },
+        { id: 't2', name: 'Minh Khôi', email: 'khoi@studio-lab.vn', iamUser: 'u_4c21e08a', plan: 'Pro', usedGb: 88.5, limitGb: 100, buckets: 5, status: 'active' },
+        { id: 't3', name: 'Lan Anh', email: 'lananh@mediahub.io', iamUser: 'u_77d0a19f', plan: 'Free', usedGb: 4.8, limitGb: 5, buckets: 2, status: 'active' },
+        { id: 't4', name: 'Quốc Bảo', email: 'bao@test-crawler.net', iamUser: 'u_11bc902e', plan: 'Free', usedGb: 2.1, limitGb: 5, buckets: 1, status: 'suspended' }
+      ],
+
+      auditLogs: [
+        { id: 1042, action: 'bucket.public_toggle', actor: 'hung@rustfs-cloud.dev', target: 'u9f8a2b1c-media', ip: '113.161.72.14', time: '2026-11-21 16:40' },
+        { id: 1041, action: 'key.create', actor: 'hung@rustfs-cloud.dev', target: 'RFSK_9F8A2B1C3A9012', ip: '113.161.72.14', time: '2026-11-21 14:12' },
+        { id: 1040, action: 'admin.tenant_suspend', actor: 'super_admin', target: 'u_11bc902e', ip: '10.0.1.5', time: '2026-11-20 19:05' },
+        { id: 1039, action: 'bucket.quota_update', actor: 'super_admin', target: 'u4c21e08a-assets (100 GB)', ip: '10.0.1.5', time: '2026-11-20 11:30' }
+      ]
+    };
+
+    // =========================================================
+    // 2. HELPERS
+    // =========================================================
+    function formatBytes(bytes) {
+      if (!bytes) return '—';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      let idx = 0;
+      let val = bytes;
+      while (val >= 1024 && idx < units.length - 1) {
+        val /= 1024;
+        idx++;
+      }
+      return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+    }
+
+    function quotaColorVar(pct) {
+      if (pct >= 90) return 'var(--md-error)';
+      if (pct >= 70) return 'var(--md-warning)';
+      return 'var(--md-success)';
+    }
+
+    function getTotalUsedGb() {
+      return state.buckets.reduce((acc, b) => acc + b.usedGb, 0);
+    }
+
+    function getTotalAllocatedGb() {
+      return state.buckets.reduce((acc, b) => acc + b.quotaGb, 0);
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      document.getElementById('toast-msg').textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+
+    function copyText(text, label = 'Đã sao chép') {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(label)).catch(() => fallbackCopy(text, label));
+      } else {
+        fallbackCopy(text, label);
+      }
+    }
+
+    function fallbackCopy(text, label) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); showToast(label); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+
+    function addAuditLog(action, target) {
+      const nextId = state.auditLogs.length ? state.auditLogs[0].id + 1 : 1001;
+      const now = new Date();
+      const ts = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+      state.auditLogs.unshift({
+        id: nextId,
+        action,
+        actor: state.role === 'super_admin' ? 'super_admin' : 'hung@rustfs-cloud.dev',
+        target,
+        ip: '113.161.72.14',
+        time: ts
+      });
+    }
+
+    // =========================================================
+    // 3. MODAL ENGINE
+    // =========================================================
+    function openModal({ title, bodyHtml, footerHtml, onMount }) {
+      document.getElementById('modal-title').textContent = title;
+      document.getElementById('modal-body').innerHTML = bodyHtml;
+      document.getElementById('modal-footer').innerHTML = footerHtml;
+      document.getElementById('modal-overlay').classList.remove('hidden');
+      lucide.createIcons();
+      if (onMount) onMount();
+    }
+
+    function closeModal() {
+      document.getElementById('modal-overlay').classList.add('hidden');
+    }
+
+    // =========================================================
+    // 4. INSPECTOR SIDE SHEET
+    // =========================================================
+    function openInspector(item) {
+      state.inspectorItem = item;
+      const drawer = document.getElementById('inspector-drawer');
+      const titleEl = document.getElementById('inspector-title');
+      const bodyEl = document.getElementById('inspector-body');
+      drawer.classList.remove('hidden');
+      drawer.classList.add('flex');
+
+      const bucket = state.buckets.find(b => b.id === state.activeBucketId) || state.buckets[0];
+      const fullKey = [...(item.path || []), item.name].join('/');
+      const isImg = item.mime && item.mime.startsWith('image/');
+      const isPdf = item.mime === 'application/pdf';
+      const presignedUrl = `https://s3.yourdomain-storage.com/${bucket.rustfsName}/${fullKey}?X-Amz-Expires=900&X-Amz-Signature=8f9a1c...`;
+
+      titleEl.textContent = item.name;
+      bodyEl.innerHTML = `
+        <div class="rounded-2xl p-6 flex flex-col items-center justify-center text-center" style="background-color: var(--md-surface-low); border: 1px solid var(--md-outline-variant);">
+          <div class="w-14 h-14 rounded-2xl flex items-center justify-center mb-2.5" style="background-color: var(--md-primary-container); color: var(--md-on-primary-container);">
+            <i data-lucide="${isImg ? 'image' : isPdf ? 'file-text' : 'file-archive'}" class="w-7 h-7"></i>
+          </div>
+          <div class="text-xs font-medium">${isImg ? 'Xem trước hình ảnh (Presigned GET)' : isPdf ? 'Tài liệu PDF sẵn sàng xem trước' : 'Đối tượng nhị phân'}</div>
+          <div class="text-[11px] font-mono-tech mt-1" style="color: var(--md-on-surface-variant);">${item.mime || 'application/octet-stream'}</div>
+        </div>
+
+        <div class="space-y-2.5">
+          <div class="flex justify-between py-1.5" style="border-bottom: 1px solid var(--md-outline-variant);">
+            <span style="color: var(--md-on-surface-variant);">Bucket</span>
+            <span class="font-mono-tech text-xs">${bucket.rustfsName}</span>
+          </div>
+          <div class="flex justify-between py-1.5" style="border-bottom: 1px solid var(--md-outline-variant);">
+            <span style="color: var(--md-on-surface-variant);">Object Key</span>
+            <span class="font-mono-tech text-xs truncate max-w-[180px]" title="${fullKey}">${fullKey}</span>
+          </div>
+          <div class="flex justify-between py-1.5" style="border-bottom: 1px solid var(--md-outline-variant);">
+            <span style="color: var(--md-on-surface-variant);">Kích thước</span>
+            <span class="font-mono-tech text-xs">${formatBytes(item.sizeBytes)}</span>
+          </div>
+          <div class="flex justify-between py-1.5" style="border-bottom: 1px solid var(--md-outline-variant);">
+            <span style="color: var(--md-on-surface-variant);">Cập nhật</span>
+            <span class="text-xs">${item.updatedAt}</span>
+          </div>
+          <div class="flex justify-between py-1.5">
+            <span style="color: var(--md-on-surface-variant);">Truy cập</span>
+            <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${bucket.isPublicRead ? 'chip-warning' : 'chip-success'}">
+              ${bucket.isPublicRead ? 'Public Read' : 'Private'}
+            </span>
+          </div>
+        </div>
+
+        <div class="p-3 rounded-2xl space-y-2" style="background-color: var(--md-surface-low);">
+          <div class="text-xs font-medium flex items-center justify-between">
+            <span>Link chia sẻ tạm (15 phút)</span>
+            <span class="text-[10px] font-mono-tech" style="color: var(--md-primary);">SigV4</span>
+          </div>
+          <div class="text-[11px] font-mono-tech p-2 rounded-lg break-all" style="background-color: var(--md-card); border: 1px solid var(--md-outline-variant); color: var(--md-on-surface-variant);">${presignedUrl}</div>
+          <button id="btn-copy-presigned" class="md-btn-tonal w-full py-2 text-xs flex items-center justify-center gap-1.5">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i> Sao chép Presigned URL
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 pt-2">
+          <button id="btn-download-obj" class="md-btn-primary py-2 text-xs flex items-center justify-center gap-1.5">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i> Tải xuống
+          </button>
+          <button id="btn-delete-obj" class="md-btn-outlined py-2 text-xs flex items-center justify-center gap-1.5" style="color: var(--md-error);">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Xóa file
+          </button>
+        </div>
+      `;
+      lucide.createIcons();
+
+      document.getElementById('btn-copy-presigned').addEventListener('click', () => copyText(presignedUrl, 'Đã sao chép Presigned URL (15 phút)'));
+      document.getElementById('btn-download-obj').addEventListener('click', () => showToast(`Đang tải ${item.name} trực tiếp từ RustFS...`));
+      document.getElementById('btn-delete-obj').addEventListener('click', () => {
+        state.objectsByBucket[bucket.id] = (state.objectsByBucket[bucket.id] || []).filter(o => o.id !== item.id);
+        bucket.objectCount = Math.max(0, bucket.objectCount - 1);
+        addAuditLog('object.delete', `${bucket.rustfsName}/${fullKey}`);
+        closeInspector();
+        render();
+        showToast(`Đã xóa ${item.name}`);
+      });
+    }
+
+    function closeInspector() {
+      state.inspectorItem = null;
+      const drawer = document.getElementById('inspector-drawer');
+      drawer.classList.add('hidden');
+      drawer.classList.remove('flex');
+    }
+
+    // =========================================================
+    // 5. MULTIPART UPLOAD QUEUE SIMULATOR
+    // =========================================================
+    function enqueueSimulatedUpload(files) {
+      const bucket = state.buckets.find(b => b.id === state.activeBucketId) || state.buckets[0];
+      const list = Array.from(files);
+      if (!list.length) return;
+
+      const queueBox = document.getElementById('upload-queue');
+      queueBox.classList.remove('hidden');
+      state.uploadQueueCollapsed = false;
+
+      list.forEach((f, idx) => {
+        const jobId = `up_${Date.now()}_${idx}`;
+        const job = {
+          id: jobId,
+          name: f.name,
+          size: f.size || 12582912,
+          mime: f.type || 'application/octet-stream',
+          bucketId: bucket.id,
+          path: [...state.currentPath],
+          progress: 0,
+          partsDone: 0,
+          totalParts: f.size > 10 * 1024 * 1024 ? 4 : 1,
+          done: false
+        };
+        state.uploadQueue.unshift(job);
+
+        const interval = setInterval(() => {
+          job.progress = Math.min(100, job.progress + 25);
+          job.partsDone = Math.min(job.totalParts, Math.ceil((job.progress / 100) * job.totalParts));
+          if (job.progress >= 100) {
+            clearInterval(interval);
+            job.done = true;
+            if (!state.objectsByBucket[job.bucketId]) state.objectsByBucket[job.bucketId] = [];
+            state.objectsByBucket[job.bucketId].unshift({
+              id: `o_${Date.now()}_${idx}`,
+              name: job.name,
+              type: 'file',
+              mime: job.mime,
+              path: job.path,
+              sizeBytes: job.size,
+              updatedAt: 'Vừa xong'
+            });
+            bucket.objectCount += 1;
+            bucket.usedGb = Number((bucket.usedGb + job.size / (1024 ** 3)).toFixed(2));
+            addAuditLog('object.upload', `${bucket.rustfsName}/${[...job.path, job.name].join('/')}`);
+            render();
+          }
+          renderUploadQueue();
+        }, 420);
+      });
+
+      renderUploadQueue();
+    }
+
+    function renderUploadQueue() {
+      const box = document.getElementById('upload-queue');
+      const listEl = document.getElementById('upload-queue-list');
+      const headerEl = document.getElementById('upload-queue-header');
+
+      if (!state.uploadQueue.length) {
+        box.classList.add('hidden');
+        return;
+      }
+      const activeCount = state.uploadQueue.filter(u => !u.done).length;
+      headerEl.textContent = activeCount > 0
+        ? `Đang tải lên ${activeCount} tệp (Multipart)`
+        : `Đã hoàn tất ${state.uploadQueue.length} tệp`;
+
+      listEl.classList.toggle('hidden', state.uploadQueueCollapsed);
+      listEl.innerHTML = state.uploadQueue.map(u => `
+        <div class="px-4 py-3 space-y-1.5">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="truncate font-medium">${u.name}</span>
+            <span class="font-mono-tech text-[11px] shrink-0" style="color: ${u.done ? 'var(--md-success)' : 'var(--md-primary)'};">
+              ${u.done ? 'Hoàn tất' : `${u.progress}% (${u.partsDone}/${u.totalParts} part)`}
+            </span>
+          </div>
+          <div class="w-full h-1.5 rounded-full overflow-hidden" style="background-color: var(--md-surface-container);">
+            <div class="h-full rounded-full transition-all duration-300" style="width: ${u.progress}%; background-color: ${u.done ? 'var(--md-success)' : 'var(--md-primary)'};"></div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // =========================================================
+    // 6. VIEW RENDERERS
+    // =========================================================
+    function renderOverview() {
+      const usedGb = getTotalUsedGb();
+      const allocGb = getTotalAllocatedGb();
+      const pct = Math.min(100, Math.round((usedGb / PLAN_LIMIT_GB) * 100));
+      const activeKeysCount = state.accessKeys.filter(k => k.status === 'active').length;
+
+      return `
+        <div class="space-y-6 max-w-6xl mx-auto">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-semibold tracking-tight">Tổng quan lưu trữ</h1>
+              <p class="text-xs mt-0.5" style="color: var(--md-on-surface-variant);">Tài khoản cô lập theo mô hình Bucket-per-user trên cụm RustFS</p>
+            </div>
+            <button id="ov-create-bucket" class="md-btn-primary px-4 py-2 text-xs flex items-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4"></i> Tạo Bucket mới
+            </button>
+          </div>
+
+          <!-- KPI Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div class="md-card p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium" style="color: var(--md-on-surface-variant);">Dung lượng thực dùng</span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full font-mono-tech ${pct >= 90 ? 'chip-error' : pct >= 70 ? 'chip-warning' : 'chip-success'}">${pct}%</span>
+              </div>
+              <div class="text-2xl font-semibold tracking-tight">${usedGb.toFixed(1)} <span class="text-sm font-normal" style="color: var(--md-on-surface-variant);">/ ${PLAN_LIMIT_GB} GB</span></div>
+              <div class="w-full h-2 rounded-full overflow-hidden" style="background-color: var(--md-surface-container);">
+                <div class="h-full rounded-full" style="width: ${pct}%; background-color: ${quotaColorVar(pct)};"></div>
+              </div>
+            </div>
+
+            <div class="md-card p-5 space-y-2">
+              <div class="text-xs font-medium" style="color: var(--md-on-surface-variant);">Hạn mức đã phân bổ</div>
+              <div class="text-2xl font-semibold tracking-tight">${allocGb} <span class="text-sm font-normal" style="color: var(--md-on-surface-variant);">/ ${PLAN_LIMIT_GB} GB</span></div>
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">Còn trống <strong style="color: var(--md-on-surface);">${Math.max(0, PLAN_LIMIT_GB - allocGb)} GB</strong> để cấp cho bucket mới</div>
+            </div>
+
+            <div class="md-card p-5 space-y-2">
+              <div class="text-xs font-medium" style="color: var(--md-on-surface-variant);">Buckets đang hoạt động</div>
+              <div class="text-2xl font-semibold tracking-tight">${state.buckets.length} <span class="text-sm font-normal" style="color: var(--md-on-surface-variant);">/ 20</span></div>
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">${state.buckets.filter(b => b.isPublicRead).length} Public Read • ${state.buckets.filter(b => !b.isPublicRead).length} Private</div>
+            </div>
+
+            <div class="md-card p-5 space-y-2">
+              <div class="text-xs font-medium" style="color: var(--md-on-surface-variant);">Service Account Keys</div>
+              <div class="text-2xl font-semibold tracking-tight">${activeKeysCount} <span class="text-sm font-normal" style="color: var(--md-on-surface-variant);">/ 10</span></div>
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">Tương thích S3 SDK &amp; AWS CLI</div>
+            </div>
+          </div>
+
+          <!-- S3 Endpoint Card + Bucket Quick Breakdown -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div class="md-card p-5 space-y-3.5">
+              <div class="flex items-center gap-2">
+                <i data-lucide="plug-zap" class="w-4 h-4" style="color: var(--md-primary);"></i>
+                <h2 class="text-sm font-semibold">Thông tin kết nối S3 API</h2>
+              </div>
+              <p class="text-xs" style="color: var(--md-on-surface-variant);">Dùng chung endpoint tách biệt cho SDK và Presigned URL.</p>
+              <div class="space-y-2.5">
+                ${[
+                  { label: 'S3 Endpoint', val: 'https://s3.yourdomain-storage.com' },
+                  { label: 'Region', val: 'us-east-1' },
+                  { label: 'Bucket Prefix', val: USER_PREFIX }
+                ].map(item => `
+                  <div class="p-2.5 rounded-xl flex items-center justify-between gap-2" style="background-color: var(--md-surface-low);">
+                    <div class="min-w-0">
+                      <div class="text-[10px] uppercase tracking-wider" style="color: var(--md-on-surface-variant);">${item.label}</div>
+                      <div class="text-xs font-mono-tech truncate">${item.val}</div>
+                    </div>
+                    <button data-copy="${item.val}" class="p-1.5 rounded-lg hover:opacity-80 shrink-0" style="background-color: var(--md-card); border: 1px solid var(--md-outline-variant);" title="Sao chép">
+                      <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="md-card p-5 lg:col-span-2 space-y-3.5">
+              <div class="flex items-center justify-between">
+                <h2 class="text-sm font-semibold">Phân bổ dung lượng theo Bucket</h2>
+                <button data-goto="buckets" class="text-xs font-medium" style="color: var(--md-primary);">Xem tất cả →</button>
+              </div>
+              <div class="space-y-3">
+                ${state.buckets.map(b => {
+                  const bpct = Math.min(100, Math.round((b.usedGb / b.quotaGb) * 100));
+                  return `
+                    <div data-open-bucket="${b.id}" class="p-3.5 rounded-2xl cursor-pointer transition-colors hover:opacity-95" style="background-color: var(--md-surface-low);">
+                      <div class="flex items-center justify-between gap-2 mb-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <i data-lucide="database" class="w-4 h-4 shrink-0" style="color: var(--md-primary);"></i>
+                          <span class="font-mono-tech text-xs font-medium truncate">${b.rustfsName}</span>
+                          <span class="text-[10px] px-2 py-0.5 rounded-full ${b.isPublicRead ? 'chip-warning' : 'chip-neutral'}">${b.isPublicRead ? 'Public' : 'Private'}</span>
+                        </div>
+                        <span class="text-xs font-mono-tech shrink-0">${b.usedGb} / ${b.quotaGb} GB (${bpct}%)</span>
+                      </div>
+                      <div class="w-full h-1.5 rounded-full overflow-hidden" style="background-color: var(--md-surface-high);">
+                        <div class="h-full rounded-full" style="width: ${bpct}%; background-color: ${quotaColorVar(bpct)};"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderBuckets() {
+      const q = state.search.toLowerCase();
+      const filtered = state.buckets.filter(b =>
+        b.rustfsName.toLowerCase().includes(q) || b.displayName.toLowerCase().includes(q)
+      );
+
+      return `
+        <div class="space-y-5 max-w-6xl mx-auto">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-semibold tracking-tight">Quản lý Buckets</h1>
+              <p class="text-xs mt-0.5" style="color: var(--md-on-surface-variant);">Mỗi bucket tự động gắn prefix <span class="font-mono-tech">${USER_PREFIX}</span>, bật Public Access Block mặc định và áp Hard Quota riêng.</p>
+            </div>
+            <button id="btn-new-bucket" class="md-btn-primary px-4 py-2 text-xs flex items-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4"></i> Tạo Bucket
+            </button>
+          </div>
+
+          <div class="md-card overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="text-xs" style="background-color: var(--md-surface-low); color: var(--md-on-surface-variant); border-bottom: 1px solid var(--md-outline-variant);">
+                    <th class="py-3 px-4 font-medium">Tên Bucket (S3)</th>
+                    <th class="py-3 px-4 font-medium">Truy cập</th>
+                    <th class="py-3 px-4 font-medium">Dung lượng / Hard Quota</th>
+                    <th class="py-3 px-4 font-medium">Objects</th>
+                    <th class="py-3 px-4 font-medium text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filtered.length ? filtered.map(b => {
+                    const pct = Math.min(100, Math.round((b.usedGb / b.quotaGb) * 100));
+                    return `
+                      <tr class="md-row">
+                        <td class="py-3.5 px-4">
+                          <div class="flex items-center gap-2">
+                            <button data-open-bucket="${b.id}" class="font-mono-tech text-xs font-medium hover:underline text-left" style="color: var(--md-primary);">${b.rustfsName}</button>
+                            <button data-copy="${b.rustfsName}" class="p-1 rounded hover:opacity-75" title="Sao chép tên bucket">
+                              <i data-lucide="copy" class="w-3 h-3" style="color: var(--md-on-surface-variant);"></i>
+                            </button>
+                          </div>
+                          <div class="text-[11px] mt-0.5" style="color: var(--md-on-surface-variant);">Tạo ngày ${b.createdAt}</div>
+                        </td>
+                        <td class="py-3.5 px-4">
+                          <button data-toggle-public="${b.id}" class="text-[11px] px-2.5 py-1 rounded-full font-medium inline-flex items-center gap-1 cursor-pointer ${b.isPublicRead ? 'chip-warning' : 'chip-success'}">
+                            <i data-lucide="${b.isPublicRead ? 'globe' : 'lock'}" class="w-3 h-3"></i>
+                            ${b.isPublicRead ? 'Public Read' : 'Private'}
+                          </button>
+                        </td>
+                        <td class="py-3.5 px-4 min-w-[180px]">
+                          <div class="flex justify-between text-xs font-mono-tech mb-1">
+                            <span>${b.usedGb} GB</span>
+                            <span style="color: var(--md-on-surface-variant);">/ ${b.quotaGb} GB</span>
+                          </div>
+                          <div class="w-full h-1.5 rounded-full overflow-hidden" style="background-color: var(--md-surface-container);">
+                            <div class="h-full rounded-full" style="width: ${pct}%; background-color: ${quotaColorVar(pct)};"></div>
+                          </div>
+                        </td>
+                        <td class="py-3.5 px-4 font-mono-tech text-xs">${b.objectCount.toLocaleString()}</td>
+                        <td class="py-3.5 px-4 text-right whitespace-nowrap">
+                          <button data-open-bucket="${b.id}" class="md-btn-tonal px-3 py-1.5 text-xs mr-1">Duyệt file</button>
+                          <button data-delete-bucket="${b.id}" class="p-1.5 rounded-full hover:opacity-80" style="color: var(--md-error);" title="Xóa bucket">
+                            <i data-lucide="trash-2" class="w-4 h-4"></i>
+                          </button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('') : `<tr><td colspan="5" class="py-10 text-center text-xs" style="color: var(--md-on-surface-variant);">Không tìm thấy bucket phù hợp.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderBrowser() {
+      const bucket = state.buckets.find(b => b.id === state.activeBucketId) || state.buckets[0];
+      const allItems = state.objectsByBucket[bucket.id] || [];
+      const pathStr = state.currentPath.join('/');
+      const q = state.search.toLowerCase();
+
+      const visibleItems = allItems.filter(o => {
+        const samePath = (o.path || []).join('/') === pathStr;
+        const matchSearch = !q || o.name.toLowerCase().includes(q);
+        return samePath && matchSearch;
+      });
+
+      return `
+        <div class="space-y-4 max-w-6xl mx-auto">
+          <!-- Header & Bucket Switcher -->
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <select id="browser-bucket-select" class="md-input px-3 py-2 text-xs font-mono-tech font-medium">
+                ${state.buckets.map(b => `<option value="${b.id}" ${b.id === bucket.id ? 'selected' : ''}>${b.rustfsName}</option>`).join('')}
+              </select>
+              <span class="text-[11px] px-2.5 py-1 rounded-full font-medium ${bucket.isPublicRead ? 'chip-warning' : 'chip-success'}">
+                ${bucket.isPublicRead ? 'Public Read' : 'Private'}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              ${state.selectedObjectIds.size > 0 ? `
+                <button id="btn-bulk-delete" class="md-btn-outlined px-3.5 py-2 text-xs flex items-center gap-1.5" style="color: var(--md-error);">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Xóa (${state.selectedObjectIds.size})
+                </button>
+              ` : ''}
+              <button id="btn-new-folder" class="md-btn-outlined px-3.5 py-2 text-xs flex items-center gap-1.5">
+                <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i> Thư mục mới
+              </button>
+              <button id="btn-trigger-upload" class="md-btn-primary px-4 py-2 text-xs flex items-center gap-1.5">
+                <i data-lucide="upload" class="w-3.5 h-3.5"></i> Tải file lên
+              </button>
+              <button id="btn-demo-upload" class="md-btn-tonal px-3 py-2 text-xs flex items-center gap-1.5" title="Mô phỏng Multipart Upload 24 MB">
+                <i data-lucide="zap" class="w-3.5 h-3.5"></i> Upload thử (24 MB)
+              </button>
+            </div>
+          </div>
+
+          <!-- Breadcrumb -->
+          <div class="flex items-center gap-1.5 text-xs px-3.5 py-2.5 rounded-2xl overflow-x-auto" style="background-color: var(--md-surface-low);">
+            <button data-crumb="-1" class="font-mono-tech font-medium hover:underline flex items-center gap-1" style="color: var(--md-primary);">
+              <i data-lucide="hard-drive" class="w-3.5 h-3.5"></i> ${bucket.rustfsName}
+            </button>
+            ${state.currentPath.map((seg, i) => `
+              <i data-lucide="chevron-right" class="w-3.5 h-3.5 shrink-0" style="color: var(--md-on-surface-variant);"></i>
+              <button data-crumb="${i}" class="font-mono-tech hover:underline ${i === state.currentPath.length - 1 ? 'font-semibold' : ''}">${seg}</button>
+            `).join('')}
+          </div>
+
+          <!-- Drag & Drop Object Table -->
+          <div id="browser-dropzone" class="md-card overflow-hidden transition-colors">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="text-xs" style="background-color: var(--md-surface-low); color: var(--md-on-surface-variant); border-bottom: 1px solid var(--md-outline-variant);">
+                    <th class="py-3 px-4 w-10">
+                      <input id="chk-all-objects" type="checkbox" class="rounded" />
+                    </th>
+                    <th class="py-3 px-4 font-medium">Tên đối tượng</th>
+                    <th class="py-3 px-4 font-medium">Loại</th>
+                    <th class="py-3 px-4 font-medium">Kích thước</th>
+                    <th class="py-3 px-4 font-medium">Cập nhật</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${state.currentPath.length > 0 ? `
+                    <tr id="row-go-up" class="md-row cursor-pointer">
+                      <td class="py-3 px-4"></td>
+                      <td colspan="4" class="py-3 px-4 text-xs font-mono-tech flex items-center gap-2" style="color: var(--md-on-surface-variant);">
+                        <i data-lucide="corner-left-up" class="w-4 h-4"></i> .. (Thư mục cha)
+                      </td>
+                    </tr>
+                  ` : ''}
+                  ${visibleItems.length ? visibleItems.map(o => {
+                    const isSelected = state.inspectorItem && state.inspectorItem.id === o.id;
+                    const isChecked = state.selectedObjectIds.has(o.id);
+                    const iconName = o.type === 'folder' ? 'folder' : (o.mime?.startsWith('image/') ? 'image' : o.mime === 'application/pdf' ? 'file-text' : o.mime?.startsWith('video/') ? 'film' : 'file-archive');
+                    return `
+                      <tr data-obj-row="${o.id}" class="md-row cursor-pointer ${isSelected ? 'selected' : ''}">
+                        <td class="py-3 px-4" onclick="event.stopPropagation()">
+                          <input data-chk-obj="${o.id}" type="checkbox" ${isChecked ? 'checked' : ''} />
+                        </td>
+                        <td class="py-3 px-4">
+                          <div class="flex items-center gap-2.5">
+                            <i data-lucide="${iconName}" class="w-4 h-4 shrink-0" style="color: ${o.type === 'folder' ? 'var(--md-primary)' : 'var(--md-on-surface-variant)'};"></i>
+                            <span class="text-xs font-medium ${o.type === 'folder' ? 'font-mono-tech' : ''}">${o.name}${o.type === 'folder' ? '/' : ''}</span>
+                          </div>
+                        </td>
+                        <td class="py-3 px-4 text-xs font-mono-tech" style="color: var(--md-on-surface-variant);">${o.type === 'folder' ? 'Folder' : (o.mime || 'file')}</td>
+                        <td class="py-3 px-4 text-xs font-mono-tech">${o.type === 'folder' ? '—' : formatBytes(o.sizeBytes)}</td>
+                        <td class="py-3 px-4 text-xs" style="color: var(--md-on-surface-variant);">${o.updatedAt}</td>
+                      </tr>
+                    `;
+                  }).join('') : `
+                    <tr>
+                      <td colspan="5" class="py-12 text-center text-xs" style="color: var(--md-on-surface-variant);">
+                        Thư mục trống — kéo thả file vào đây hoặc bấm <strong>Tải file lên</strong>.
+                      </td>
+                    </tr>
+                  `}
+                </tbody>
+              </table>
+            </div>
+            <div class="px-4 py-2.5 text-[11px] flex items-center justify-between" style="background-color: var(--md-surface-low); color: var(--md-on-surface-variant); border-top: 1px solid var(--md-outline-variant);">
+              <span>Hiển thị ${visibleItems.length} mục (Phân trang ContinuationToken • Row Virtualization)</span>
+              <span>Kéo-thả file vào bảng để upload trực tiếp</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderKeys() {
+      const q = state.search.toLowerCase();
+      const filtered = state.accessKeys.filter(k =>
+        k.name.toLowerCase().includes(q) || k.accessKeyId.toLowerCase().includes(q)
+      );
+      const scopeLabel = { read_write: 'Read & Write', read_only: 'Read Only', write_only: 'Write Only' };
+
+      return `
+        <div class="space-y-5 max-w-6xl mx-auto">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-semibold tracking-tight">Access Keys (Service Accounts)</h1>
+              <p class="text-xs mt-0.5" style="color: var(--md-on-surface-variant);">Secret Key chỉ hiển thị 1 lần lúc tạo và không lưu dạng rõ trong cơ sở dữ liệu.</p>
+            </div>
+            <button id="btn-new-key" class="md-btn-primary px-4 py-2 text-xs flex items-center gap-1.5">
+              <i data-lucide="key-round" class="w-4 h-4"></i> Tạo Access Key
+            </button>
+          </div>
+
+          <div class="md-card overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="text-xs" style="background-color: var(--md-surface-low); color: var(--md-on-surface-variant); border-bottom: 1px solid var(--md-outline-variant);">
+                    <th class="py-3 px-4 font-medium">Tên khóa &amp; Access Key ID</th>
+                    <th class="py-3 px-4 font-medium">Phạm vi</th>
+                    <th class="py-3 px-4 font-medium">Quyền</th>
+                    <th class="py-3 px-4 font-medium">Trạng thái / Hết hạn</th>
+                    <th class="py-3 px-4 font-medium text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filtered.map(k => {
+                    const b = state.buckets.find(x => x.id === k.bucketId);
+                    const statusCls = k.status === 'active' ? 'chip-success' : k.status === 'expired' ? 'chip-warning' : 'chip-error';
+                    return `
+                      <tr class="md-row">
+                        <td class="py-3.5 px-4">
+                          <div class="text-xs font-medium">${k.name}</div>
+                          <div class="flex items-center gap-1.5 mt-0.5">
+                            <span class="font-mono-tech text-[11px]" style="color: var(--md-on-surface-variant);">${k.accessKeyId}</span>
+                            <button data-copy="${k.accessKeyId}" class="p-0.5 hover:opacity-75"><i data-lucide="copy" class="w-3 h-3" style="color: var(--md-on-surface-variant);"></i></button>
+                          </div>
+                        </td>
+                        <td class="py-3.5 px-4 font-mono-tech text-xs">${b ? b.rustfsName : 'Tất cả bucket của tôi'}</td>
+                        <td class="py-3.5 px-4"><span class="text-[11px] px-2 py-0.5 rounded-full chip-neutral">${scopeLabel[k.scope]}</span></td>
+                        <td class="py-3.5 px-4">
+                          <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${statusCls}">${k.status}</span>
+                          <div class="text-[11px] mt-0.5" style="color: var(--md-on-surface-variant);">Hết hạn: ${k.expiresAt || 'Không giới hạn'}</div>
+                        </td>
+                        <td class="py-3.5 px-4 text-right">
+                          ${k.status === 'active' ? `
+                            <button data-revoke-key="${k.id}" class="md-btn-outlined px-3 py-1 text-xs" style="color: var(--md-error);">Thu hồi</button>
+                          ` : `<span class="text-xs" style="color: var(--md-on-surface-variant);">—</span>`}
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminSystem() {
+      const totalUsed = state.tenants.reduce((a, t) => a + t.usedGb, 0);
+      const totalAlloc = state.tenants.reduce((a, t) => a + t.limitGb, 0);
+      return `
+        <div class="space-y-5 max-w-6xl mx-auto">
+          <div>
+            <h1 class="text-xl font-semibold tracking-tight">Tổng quan cụm hệ thống (Super Admin)</h1>
+            <p class="text-xs mt-0.5" style="color: var(--md-on-surface-variant);">Giám sát cụm RustFS Multi-drive Pool, PostgreSQL và Redis nội bộ.</p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div class="md-card p-5 space-y-2">
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">Trạng thái RustFS</div>
+              <div class="flex items-center gap-2 text-lg font-semibold" style="color: var(--md-success);">
+                <i data-lucide="check-circle-2" class="w-5 h-5"></i> Healthy
+              </div>
+              <div class="text-xs font-mono-tech" style="color: var(--md-on-surface-variant);">Pool 1: 4 × 4TB (EC:2)</div>
+            </div>
+            <div class="md-card p-5 space-y-2">
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">Tổng thực dùng / Cấp phát</div>
+              <div class="text-2xl font-semibold">${totalUsed.toFixed(1)} <span class="text-sm font-normal" style="color: var(--md-on-surface-variant);">/ ${totalAlloc} GB</span></div>
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">Cảnh báo quota degraded: 0</div>
+            </div>
+            <div class="md-card p-5 space-y-2">
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">Tenants hoạt động</div>
+              <div class="text-2xl font-semibold">${state.tenants.filter(t => t.status === 'active').length} <span class="text-sm font-normal" style="color: var(--md-on-surface-variant);">/ ${state.tenants.length}</span></div>
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">${state.tenants.filter(t => t.status === 'suspended').length} tài khoản đang bị khóa</div>
+            </div>
+            <div class="md-card p-5 space-y-2">
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">Tài nguyên Docker</div>
+              <div class="text-2xl font-semibold">1.1 <span class="text-sm font-normal" style="color: var(--md-on-surface-variant);">GB RAM</span></div>
+              <div class="text-xs" style="color: var(--md-on-surface-variant);">API (Fastify) 140 MB • Redis 38 MB</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminTenants() {
+      return `
+        <div class="space-y-5 max-w-6xl mx-auto">
+          <div>
+            <h1 class="text-xl font-semibold tracking-tight">Quản lý Tenants &amp; Hạn mức</h1>
+            <p class="text-xs mt-0.5" style="color: var(--md-on-surface-variant);">Điều chỉnh custom_storage_bytes hoặc khóa tài khoản IAM ngay lập tức.</p>
+          </div>
+          <div class="md-card overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="text-xs" style="background-color: var(--md-surface-low); color: var(--md-on-surface-variant); border-bottom: 1px solid var(--md-outline-variant);">
+                    <th class="py-3 px-4 font-medium">Tenant / IAM User</th>
+                    <th class="py-3 px-4 font-medium">Gói</th>
+                    <th class="py-3 px-4 font-medium">Dung lượng</th>
+                    <th class="py-3 px-4 font-medium">Trạng thái</th>
+                    <th class="py-3 px-4 font-medium text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${state.tenants.map(t => {
+                    const pct = Math.min(100, Math.round((t.usedGb / t.limitGb) * 100));
+                    return `
+                      <tr class="md-row">
+                        <td class="py-3.5 px-4">
+                          <div class="text-xs font-medium">${t.name} <span style="color: var(--md-on-surface-variant);">(${t.email})</span></div>
+                          <div class="font-mono-tech text-[11px]" style="color: var(--md-on-surface-variant);">${t.iamUser} • ${t.buckets} buckets</div>
+                        </td>
+                        <td class="py-3.5 px-4"><span class="text-[11px] px-2 py-0.5 rounded-full chip-neutral">${t.plan}</span></td>
+                        <td class="py-3.5 px-4 min-w-[160px]">
+                          <div class="text-xs font-mono-tech mb-1">${t.usedGb} / ${t.limitGb} GB</div>
+                          <div class="w-full h-1.5 rounded-full overflow-hidden" style="background-color: var(--md-surface-container);">
+                            <div class="h-full rounded-full" style="width: ${pct}%; background-color: ${quotaColorVar(pct)};"></div>
+                          </div>
+                        </td>
+                        <td class="py-3.5 px-4">
+                          <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${t.status === 'active' ? 'chip-success' : 'chip-error'}">${t.status}</span>
+                        </td>
+                        <td class="py-3.5 px-4 text-right whitespace-nowrap">
+                          <button data-edit-tenant="${t.id}" class="md-btn-tonal px-3 py-1 text-xs mr-1">Chỉnh Quota</button>
+                          <button data-toggle-tenant="${t.id}" class="md-btn-outlined px-3 py-1 text-xs">${t.status === 'active' ? 'Khóa' : 'Mở khóa'}</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminAudit() {
+      const q = state.search.toLowerCase();
+      const filtered = state.auditLogs.filter(l =>
+        l.action.toLowerCase().includes(q) || l.actor.toLowerCase().includes(q) || l.target.toLowerCase().includes(q)
+      );
+      return `
+        <div class="space-y-5 max-w-6xl mx-auto">
+          <div>
+            <h1 class="text-xl font-semibold tracking-tight">Nhật ký thao tác (Audit Logs)</h1>
+            <p class="text-xs mt-0.5" style="color: var(--md-on-surface-variant);">Mọi hành động bạn vừa thực hiện trên bản xem trước này đều được ghi nhận trực tiếp tại đây.</p>
+          </div>
+          <div class="md-card overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="text-xs" style="background-color: var(--md-surface-low); color: var(--md-on-surface-variant); border-bottom: 1px solid var(--md-outline-variant);">
+                    <th class="py-3 px-4 font-medium">ID</th>
+                    <th class="py-3 px-4 font-medium">Hành động</th>
+                    <th class="py-3 px-4 font-medium">Người thực hiện</th>
+                    <th class="py-3 px-4 font-medium">Tài nguyên</th>
+                    <th class="py-3 px-4 font-medium">Thời gian / IP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filtered.map(l => `
+                    <tr class="md-row">
+                      <td class="py-3 px-4 font-mono-tech text-xs" style="color: var(--md-on-surface-variant);">#${l.id}</td>
+                      <td class="py-3 px-4"><span class="font-mono-tech text-[11px] px-2 py-0.5 rounded-full chip-neutral">${l.action}</span></td>
+                      <td class="py-3 px-4 text-xs">${l.actor}</td>
+                      <td class="py-3 px-4 font-mono-tech text-xs">${l.target}</td>
+                      <td class="py-3 px-4 text-xs" style="color: var(--md-on-surface-variant);">${l.time} • <span class="font-mono-tech">${l.ip}</span></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================
+    // 7. MODALS FOR INTERACTIVE ACTIONS
+    // =========================================================
+    function showCreateBucketModal() {
+      const remaining = Math.max(0, PLAN_LIMIT_GB - getTotalAllocatedGb());
+      openModal({
+        title: 'Tạo Bucket mới',
+        bodyHtml: `
+          <div class="space-y-3">
+            <div>
+              <label class="block text-xs font-medium mb-1">Tên hiển thị (chữ thường, số, dấu gạch ngang)</label>
+              <input id="inp-bucket-name" type="text" placeholder="vd: static-assets" class="md-input w-full px-3 py-2 text-xs font-mono-tech" />
+              <div class="text-[11px] mt-1" style="color: var(--md-on-surface-variant);">Tên thật trên RustFS: <span id="preview-s3-name" class="font-mono-tech font-medium" style="color: var(--md-primary);">${USER_PREFIX}...</span></div>
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label class="font-medium">Hard Bucket Quota (GB)</label>
+                <span style="color: var(--md-on-surface-variant);">Còn trống: ${remaining} GB</span>
+              </div>
+              <input id="inp-bucket-quota" type="number" min="1" max="${Math.max(1, remaining)}" value="${Math.min(10, Math.max(1, remaining))}" class="md-input w-full px-3 py-2 text-xs font-mono-tech" />
+            </div>
+            <div class="p-3 rounded-xl text-xs flex items-start gap-2" style="background-color: var(--md-surface-low);">
+              <i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5" style="color: var(--md-success);"></i>
+              <span>Mặc định bật <strong>Public Access Block</strong> và chặn truy cập ẩn danh.</span>
+            </div>
+          </div>
+        `,
+        footerHtml: `
+          <button id="m-cancel" class="md-btn-outlined px-4 py-2 text-xs">Hủy</button>
+          <button id="m-submit-bucket" class="md-btn-primary px-4 py-2 text-xs">Tạo Bucket</button>
+        `,
+        onMount: () => {
+          const inp = document.getElementById('inp-bucket-name');
+          const prev = document.getElementById('preview-s3-name');
+          inp.addEventListener('input', () => {
+            const clean = inp.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+            prev.textContent = `${USER_PREFIX}${clean || '...'}`;
+          });
+          document.getElementById('m-cancel').addEventListener('click', closeModal);
+          document.getElementById('m-submit-bucket').addEventListener('click', () => {
+            const clean = inp.value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+            const quota = Number(document.getElementById('inp-bucket-quota').value);
+            if (!clean) { showToast('Vui lòng nhập tên bucket hợp lệ'); return; }
+            if (quota <= 0 || quota > remaining) { showToast(`Quota phải từ 1 đến ${remaining} GB`); return; }
+            const newId = `b_${Date.now()}`;
+            const fullName = `${USER_PREFIX}${clean}`;
+            state.buckets.unshift({
+              id: newId,
+              displayName: clean,
+              rustfsName: fullName,
+              quotaGb: quota,
+              usedGb: 0,
+              objectCount: 0,
+              isPublicRead: false,
+              publicAccessBlock: true,
+              createdAt: 'Hôm nay'
+            });
+            state.objectsByBucket[newId] = [];
+            addAuditLog('bucket.create', `${fullName} (${quota} GB)`);
+            closeModal();
+            render();
+            showToast(`Đã tạo bucket ${fullName}`);
+          });
+        }
+      });
+    }
+
+    function showCreateKeyModal() {
+      openModal({
+        title: 'Tạo Access Key (Service Account)',
+        bodyHtml: `
+          <div class="space-y-3">
+            <div>
+              <label class="block text-xs font-medium mb-1">Tên gợi nhớ</label>
+              <input id="inp-key-name" type="text" placeholder="vd: Mobile App Upload" class="md-input w-full px-3 py-2 text-xs" />
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-xs font-medium mb-1">Quyền hạn</label>
+                <select id="inp-key-scope" class="md-input w-full px-3 py-2 text-xs">
+                  <option value="read_write">Read &amp; Write</option>
+                  <option value="read_only">Read Only</option>
+                  <option value="write_only">Write Only</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-medium mb-1">Hết hạn</label>
+                <select id="inp-key-exp" class="md-input w-full px-3 py-2 text-xs">
+                  <option value="2027-02-22">90 ngày</option>
+                  <option value="2027-11-22">1 năm</option>
+                  <option value="">Không hết hạn</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1">Giới hạn Bucket (Session Policy)</label>
+              <select id="inp-key-bucket" class="md-input w-full px-3 py-2 text-xs font-mono-tech">
+                <option value="">Tất cả bucket của tôi</option>
+                ${state.buckets.map(b => `<option value="${b.id}">${b.rustfsName}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        `,
+        footerHtml: `
+          <button id="m-cancel" class="md-btn-outlined px-4 py-2 text-xs">Hủy</button>
+          <button id="m-submit-key" class="md-btn-primary px-4 py-2 text-xs">Tạo khóa</button>
+        `,
+        onMount: () => {
+          document.getElementById('m-cancel').addEventListener('click', closeModal);
+          document.getElementById('m-submit-key').addEventListener('click', () => {
+            const name = document.getElementById('inp-key-name').value.trim() || 'API Key mới';
+            const scope = document.getElementById('inp-key-scope').value;
+            const bucketId = document.getElementById('inp-key-bucket').value || null;
+            const expiresAt = document.getElementById('inp-key-exp').value || null;
+            const randHex = Math.random().toString(16).slice(2, 10).toUpperCase();
+            const accessKeyId = `RFSK_9F8A${randHex}`;
+            const secretKey = `rfs_sec_${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+
+            state.accessKeys.unshift({
+              id: `k_${Date.now()}`,
+              name,
+              accessKeyId,
+              scope,
+              bucketId,
+              status: 'active',
+              expiresAt,
+              createdAt: 'Hôm nay'
+            });
+            addAuditLog('key.create', accessKeyId);
+            render();
+
+            // One-time Secret Key display modal
+            openModal({
+              title: 'Lưu lại Secret Key ngay bây giờ',
+              bodyHtml: `
+                <div class="p-3 rounded-xl text-xs chip-warning flex items-start gap-2">
+                  <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 mt-0.5"></i>
+                  <span>Secret Key chỉ hiển thị <strong>1 lần duy nhất</strong> và không lưu lại trong database.</span>
+                </div>
+                <div class="space-y-2.5">
+                  <div class="p-2.5 rounded-xl flex items-center justify-between gap-2" style="background-color: var(--md-surface-low);">
+                    <div class="min-w-0">
+                      <div class="text-[10px] uppercase" style="color: var(--md-on-surface-variant);">Access Key ID</div>
+                      <div class="font-mono-tech text-xs truncate">${accessKeyId}</div>
+                    </div>
+                    <button id="copy-ak" class="md-btn-outlined px-2.5 py-1 text-[11px]">Copy</button>
+                  </div>
+                  <div class="p-2.5 rounded-xl flex items-center justify-between gap-2" style="background-color: var(--md-surface-low);">
+                    <div class="min-w-0">
+                      <div class="text-[10px] uppercase" style="color: var(--md-on-surface-variant);">Secret Access Key</div>
+                      <div class="font-mono-tech text-xs truncate">${secretKey}</div>
+                    </div>
+                    <button id="copy-sk" class="md-btn-tonal px-2.5 py-1 text-[11px]">Copy</button>
+                  </div>
+                </div>
+              `,
+              footerHtml: `<button id="m-done-key" class="md-btn-primary px-4 py-2 text-xs">Tôi đã lưu an toàn</button>`,
+              onMount: () => {
+                document.getElementById('copy-ak').addEventListener('click', () => copyText(accessKeyId, 'Đã sao chép Access Key'));
+                document.getElementById('copy-sk').addEventListener('click', () => copyText(secretKey, 'Đã sao chép Secret Key'));
+                document.getElementById('m-done-key').addEventListener('click', closeModal);
+              }
+            });
+          });
+        }
+      });
+    }
+
+    // =========================================================
+    // 8. MAIN RENDER & EVENT BINDING
+    // =========================================================
+    function render() {
+      // Update Sidebar Quota & Badges
+      const usedGb = getTotalUsedGb();
+      const pct = Math.min(100, Math.round((usedGb / PLAN_LIMIT_GB) * 100));
+      document.getElementById('badge-bucket-count').textContent = state.buckets.length;
+      document.getElementById('sidebar-quota-pct').textContent = `${pct}%`;
+      document.getElementById('sidebar-quota-bar').style.width = `${pct}%`;
+      document.getElementById('sidebar-quota-bar').style.backgroundColor = quotaColorVar(pct);
+      document.getElementById('sidebar-quota-text').textContent = `${usedGb.toFixed(1)} GB / ${PLAN_LIMIT_GB} GB đã dùng`;
+
+      // Role visibility
+      const isAdmin = state.role === 'super_admin';
+      document.getElementById('admin-nav-section').classList.toggle('hidden', !isAdmin);
+      document.getElementById('btn-toggle-role').textContent = isAdmin ? 'Super Admin' : 'User thường';
+      if (!isAdmin && state.view.startsWith('admin-')) state.view = 'overview';
+
+      // Active nav highlighting
+      document.querySelectorAll('[data-nav]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.nav === state.view);
+      });
+
+      // Render main view
+      const main = document.getElementById('main-content');
+      if (state.view === 'overview') main.innerHTML = renderOverview();
+      else if (state.view === 'buckets') main.innerHTML = renderBuckets();
+      else if (state.view === 'browser') main.innerHTML = renderBrowser();
+      else if (state.view === 'keys') main.innerHTML = renderKeys();
+      else if (state.view === 'admin-system') main.innerHTML = renderAdminSystem();
+      else if (state.view === 'admin-tenants') main.innerHTML = renderAdminTenants();
+      else if (state.view === 'admin-audit') main.innerHTML = renderAdminAudit();
+
+      if (state.view !== 'browser') closeInspector();
+      lucide.createIcons();
+      bindViewEvents();
+    }
+
+    function bindViewEvents() {
+      // Copy buttons
+      document.querySelectorAll('[data-copy]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          copyText(btn.dataset.copy, `Đã sao chép: ${btn.dataset.copy}`);
+        });
+      });
+
+      // Goto view links
+      document.querySelectorAll('[data-goto]').forEach(btn => {
+        btn.addEventListener('click', () => { state.view = btn.dataset.goto; render(); });
+      });
+
+      // Open bucket in Object Browser
+      document.querySelectorAll('[data-open-bucket]').forEach(el => {
+        el.addEventListener('click', () => {
+          state.activeBucketId = el.dataset.openBucket;
+          state.currentPath = [];
+          state.selectedObjectIds.clear();
+          state.view = 'browser';
+          render();
+        });
+      });
+
+      // Create Bucket triggers
+      const ovBtn = document.getElementById('ov-create-bucket');
+      if (ovBtn) ovBtn.addEventListener('click', showCreateBucketModal);
+      const newBBtn = document.getElementById('btn-new-bucket');
+      if (newBBtn) newBBtn.addEventListener('click', showCreateBucketModal);
+
+      // Toggle Public Read
+      document.querySelectorAll('[data-toggle-public]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const b = state.buckets.find(x => x.id === btn.dataset.togglePublic);
+          if (!b) return;
+          b.isPublicRead = !b.isPublicRead;
+          b.publicAccessBlock = !b.isPublicRead;
+          addAuditLog('bucket.public_toggle', `${b.rustfsName} -> ${b.isPublicRead ? 'PUBLIC' : 'PRIVATE'}`);
+          render();
+          showToast(`${b.rustfsName}: ${b.isPublicRead ? 'Đã bật Public Read' : 'Đã chuyển về Private'}`);
+        });
+      });
+
+      // Delete bucket
+      document.querySelectorAll('[data-delete-bucket]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const b = state.buckets.find(x => x.id === btn.dataset.deleteBucket);
+          if (!b) return;
+          openModal({
+            title: 'Xác nhận xóa Bucket',
+            bodyHtml: `<p class="text-xs">Bạn có chắc muốn xóa bucket <span class="font-mono-tech font-semibold">${b.rustfsName}</span>? Thao tác này sẽ thu hồi Hard Quota và đánh dấu xóa dữ liệu.</p>`,
+            footerHtml: `
+              <button id="m-cancel" class="md-btn-outlined px-4 py-2 text-xs">Hủy</button>
+              <button id="m-confirm-del" class="md-btn-primary px-4 py-2 text-xs" style="background-color: var(--md-error);">Xóa Bucket</button>
+            `,
+            onMount: () => {
+              document.getElementById('m-cancel').addEventListener('click', closeModal);
+              document.getElementById('m-confirm-del').addEventListener('click', () => {
+                state.buckets = state.buckets.filter(x => x.id !== b.id);
+                if (state.activeBucketId === b.id && state.buckets.length) state.activeBucketId = state.buckets[0].id;
+                addAuditLog('bucket.delete', b.rustfsName);
+                closeModal();
+                render();
+                showToast(`Đã xóa bucket ${b.rustfsName}`);
+              });
+            }
+          });
+        });
+      });
+
+      // Object Browser Events
+      const bSelect = document.getElementById('browser-bucket-select');
+      if (bSelect) {
+        bSelect.addEventListener('change', () => {
+          state.activeBucketId = bSelect.value;
+          state.currentPath = [];
+          state.selectedObjectIds.clear();
+          closeInspector();
+          render();
+        });
+      }
+
+      document.querySelectorAll('[data-crumb]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.crumb);
+          state.currentPath = idx < 0 ? [] : state.currentPath.slice(0, idx + 1);
+          state.selectedObjectIds.clear();
+          closeInspector();
+          render();
+        });
+      });
+
+      const rowUp = document.getElementById('row-go-up');
+      if (rowUp) {
+        rowUp.addEventListener('click', () => {
+          state.currentPath.pop();
+          state.selectedObjectIds.clear();
+          closeInspector();
+          render();
+        });
+      }
+
+      document.querySelectorAll('[data-obj-row]').forEach(row => {
+        row.addEventListener('click', () => {
+          const items = state.objectsByBucket[state.activeBucketId] || [];
+          const item = items.find(o => o.id === row.dataset.objRow);
+          if (!item) return;
+          if (item.type === 'folder') {
+            state.currentPath.push(item.name);
+            state.selectedObjectIds.clear();
+            closeInspector();
+            render();
+          } else {
+            openInspector(item);
+            render();
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-chk-obj]').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const id = chk.dataset.chkObj;
+          if (chk.checked) state.selectedObjectIds.add(id);
+          else state.selectedObjectIds.delete(id);
+          render();
+        });
+      });
+
+      const chkAll = document.getElementById('chk-all-objects');
+      if (chkAll) {
+        chkAll.addEventListener('change', () => {
+          const items = (state.objectsByBucket[state.activeBucketId] || []).filter(o => (o.path || []).join('/') === state.currentPath.join('/'));
+          state.selectedObjectIds.clear();
+          if (chkAll.checked) items.forEach(o => state.selectedObjectIds.add(o.id));
+          render();
+        });
+      }
+
+      const btnBulkDel = document.getElementById('btn-bulk-delete');
+      if (btnBulkDel) {
+        btnBulkDel.addEventListener('click', () => {
+          const count = state.selectedObjectIds.size;
+          state.objectsByBucket[state.activeBucketId] = (state.objectsByBucket[state.activeBucketId] || []).filter(o => !state.selectedObjectIds.has(o.id));
+          state.selectedObjectIds.clear();
+          closeInspector();
+          addAuditLog('object.bulk_delete', `${count} objects`);
+          render();
+          showToast(`Đã xóa ${count} mục`);
+        });
+      }
+
+      const btnNewFolder = document.getElementById('btn-new-folder');
+      if (btnNewFolder) {
+        btnNewFolder.addEventListener('click', () => {
+          openModal({
+            title: 'Tạo thư mục ảo',
+            bodyHtml: `<input id="inp-folder-name" type="text" placeholder="vd: thumbnails" class="md-input w-full px-3 py-2 text-xs font-mono-tech" />`,
+            footerHtml: `
+              <button id="m-cancel" class="md-btn-outlined px-4 py-2 text-xs">Hủy</button>
+              <button id="m-create-folder" class="md-btn-primary px-4 py-2 text-xs">Tạo</button>
+            `,
+            onMount: () => {
+              document.getElementById('m-cancel').addEventListener('click', closeModal);
+              document.getElementById('m-create-folder').addEventListener('click', () => {
+                const name = document.getElementById('inp-folder-name').value.trim().replace(/[\/\\]/g, '');
+                if (!name) return;
+                if (!state.objectsByBucket[state.activeBucketId]) state.objectsByBucket[state.activeBucketId] = [];
+                state.objectsByBucket[state.activeBucketId].unshift({
+                  id: `f_${Date.now()}`,
+                  name,
+                  type: 'folder',
+                  path: [...state.currentPath],
+                  sizeBytes: 0,
+                  updatedAt: 'Vừa xong'
+                });
+                closeModal();
+                render();
+                showToast(`Đã tạo thư mục ${name}/`);
+              });
+            }
+          });
+        });
+      }
+
+      const btnUpload = document.getElementById('btn-trigger-upload');
+      if (btnUpload) btnUpload.addEventListener('click', () => document.getElementById('file-upload-input').click());
+
+      const btnDemoUpload = document.getElementById('btn-demo-upload');
+      if (btnDemoUpload) {
+        btnDemoUpload.addEventListener('click', () => {
+          enqueueSimulatedUpload([{ name: `dataset-chunk-${Math.floor(Math.random()*90+10)}.tar.gz`, size: 24 * 1024 * 1024, type: 'application/gzip' }]);
+        });
+      }
+
+      const dropzone = document.getElementById('browser-dropzone');
+      if (dropzone) {
+        dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('drop-active'); });
+        dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drop-active'));
+        dropzone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('drop-active');
+          if (e.dataTransfer && e.dataTransfer.files.length) enqueueSimulatedUpload(e.dataTransfer.files);
+        });
+      }
+
+      // Access Keys events
+      const btnNewKey = document.getElementById('btn-new-key');
+      if (btnNewKey) btnNewKey.addEventListener('click', showCreateKeyModal);
+
+      document.querySelectorAll('[data-revoke-key]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const k = state.accessKeys.find(x => x.id === btn.dataset.revokeKey);
+          if (!k) return;
+          k.status = 'revoked';
+          addAuditLog('key.revoke', k.accessKeyId);
+          render();
+          showToast(`Đã thu hồi khóa ${k.accessKeyId}`);
+        });
+      });
+
+      // Super Admin Tenants events
+      document.querySelectorAll('[data-toggle-tenant]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const t = state.tenants.find(x => x.id === btn.dataset.toggleTenant);
+          if (!t) return;
+          t.status = t.status === 'active' ? 'suspended' : 'active';
+          addAuditLog(t.status === 'suspended' ? 'admin.tenant_suspend' : 'admin.tenant_activate', t.iamUser);
+          render();
+          showToast(`Đã ${t.status === 'suspended' ? 'khóa' : 'mở khóa'} tài khoản ${t.iamUser}`);
+        });
+      });
+
+      document.querySelectorAll('[data-edit-tenant]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const t = state.tenants.find(x => x.id === btn.dataset.editTenant);
+          if (!t) return;
+          openModal({
+            title: `Điều chỉnh Quota — ${t.name}`,
+            bodyHtml: `
+              <div class="space-y-2">
+                <label class="block text-xs font-medium">Giới hạn tổng dung lượng mới (GB)</label>
+                <input id="inp-tenant-limit" type="number" min="5" value="${t.limitGb}" class="md-input w-full px-3 py-2 text-xs font-mono-tech" />
+              </div>
+            `,
+            footerHtml: `
+              <button id="m-cancel" class="md-btn-outlined px-4 py-2 text-xs">Hủy</button>
+              <button id="m-save-limit" class="md-btn-primary px-4 py-2 text-xs">Lưu thay đổi</button>
+            `,
+            onMount: () => {
+              document.getElementById('m-cancel').addEventListener('click', closeModal);
+              document.getElementById('m-save-limit').addEventListener('click', () => {
+                const v = Number(document.getElementById('inp-tenant-limit').value);
+                if (v >= 5) {
+                  t.limitGb = v;
+                  addAuditLog('admin.quota_update', `${t.iamUser} -> ${v} GB`);
+                  closeModal();
+                  render();
+                  showToast(`Đã cập nhật hạn mức ${t.name} thành ${v} GB`);
+                }
+              });
+            }
+          });
+        });
+      });
+    }
+
+    // =========================================================
+    // 9. GLOBAL SHELL CONTROLS
+    // =========================================================
+    document.querySelectorAll('[data-nav]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.view = btn.dataset.nav;
+        document.getElementById('sidebar').classList.add('-translate-x-full');
+        document.getElementById('mobile-backdrop').classList.add('hidden');
+        render();
+      });
+    });
+
+    document.getElementById('btn-open-sidebar').addEventListener('click', () => {
+      document.getElementById('sidebar').classList.remove('-translate-x-full');
+      document.getElementById('mobile-backdrop').classList.remove('hidden');
+    });
+
+    function closeMobileSidebar() {
+      document.getElementById('sidebar').classList.add('-translate-x-full');
+      document.getElementById('mobile-backdrop').classList.add('hidden');
+    }
+    document.getElementById('btn-close-sidebar').addEventListener('click', closeMobileSidebar);
+    document.getElementById('mobile-backdrop').addEventListener('click', closeMobileSidebar);
+
+    document.getElementById('btn-theme-toggle').addEventListener('click', () => {
+      state.dark = !state.dark;
+      document.documentElement.classList.toggle('dark', state.dark);
+      document.getElementById('icon-theme').setAttribute('data-lucide', state.dark ? 'sun' : 'moon');
+      lucide.createIcons();
+    });
+
+    document.getElementById('btn-toggle-role').addEventListener('click', () => {
+      state.role = state.role === 'super_admin' ? 'user' : 'super_admin';
+      render();
+      showToast(`Đang xem giao diện với quyền: ${state.role === 'super_admin' ? 'Super Admin' : 'User thường'}`);
+    });
+
+    document.getElementById('global-search').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      render();
+    });
+
+    document.getElementById('btn-close-inspector').addEventListener('click', () => {
+      closeInspector();
+      render();
+    });
+
+    document.getElementById('btn-close-modal').addEventListener('click', closeModal);
+    document.getElementById('modal-overlay').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-overlay') closeModal();
+    });
+
+    document.getElementById('btn-toggle-queue').addEventListener('click', () => {
+      state.uploadQueueCollapsed = !state.uploadQueueCollapsed;
+      renderUploadQueue();
+    });
+    document.getElementById('btn-close-queue').addEventListener('click', () => {
+      state.uploadQueue = [];
+      renderUploadQueue();
+    });
+
+    document.getElementById('file-upload-input').addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length) {
+        enqueueSimulatedUpload(e.target.files);
+        e.target.value = '';
+      }
+    });
+
+    // Initial render
+    render();
+  </script>
+</body>
+</html>
