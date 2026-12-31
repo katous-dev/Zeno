@@ -12,17 +12,18 @@ import (
 )
 
 type AccessKey struct {
-	ID          uuid.UUID          `json:"id"`
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	BucketID    pgtype.UUID        `json:"bucket_id"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
-	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
-	Name        string             `json:"name"`
-	AccessKeyID string             `json:"access_key_id"`
-	Scope       string             `json:"scope"`
-	Status      string             `json:"status"`
+	ID              uuid.UUID          `json:"id"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	BucketID        pgtype.UUID        `json:"bucket_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	LastUsedAt      pgtype.Timestamptz `json:"last_used_at"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+	Name            string             `json:"name"`
+	AccessKeyID     string             `json:"access_key_id"`
+	Scope           string             `json:"scope"`
+	Status          string             `json:"status"`
+	CreatedByUserID pgtype.UUID        `json:"created_by_user_id"`
 }
 
 type AuditLog struct {
@@ -83,6 +84,7 @@ type Bucket struct {
 	UploadCorsOrigins  []string           `json:"upload_cors_origins"`
 	CdnCorsOrigins     []string           `json:"cdn_cors_origins"`
 	State              string             `json:"state"`
+	CreatedByUserID    pgtype.UUID        `json:"created_by_user_id"`
 }
 
 type MediaApiKey struct {
@@ -98,6 +100,7 @@ type MediaApiKey struct {
 	WebhookSecretEncrypted string             `json:"webhook_secret_encrypted"`
 	Scopes                 []string           `json:"scopes"`
 	Status                 string             `json:"status"`
+	CreatedByUserID        pgtype.UUID        `json:"created_by_user_id"`
 }
 
 type MediaAsset struct {

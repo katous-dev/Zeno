@@ -140,3 +140,9 @@ CREATE INDEX audit_workspace ON audit_logs(workspace_id,created_at DESC,id DESC)
 ALTER TABLE workspaces ADD CONSTRAINT prefix_format CHECK(storage_prefix ~ '^u[0-9a-f]{8}-$');
 CREATE UNIQUE INDEX personal_owner ON workspace_members(workspace_id) WHERE role='owner' AND status='active';
 INSERT INTO system_settings(name,key_version,master_key_fingerprint) VALUES ('master',1,current_setting('zeno.fingerprint'));
+CREATE UNIQUE INDEX reservation_upload ON upload_reservations(upload_id) WHERE upload_id IS NOT NULL;
+CREATE INDEX reservation_key ON upload_reservations(bucket_id,object_key,created_at DESC);
+CREATE INDEX key_expiry ON access_keys(expires_at) WHERE revoked_at IS NULL;
+ALTER TABLE buckets ADD COLUMN created_by_user_id uuid REFERENCES users ON DELETE SET NULL;
+ALTER TABLE access_keys ADD COLUMN created_by_user_id uuid REFERENCES users ON DELETE SET NULL;
+ALTER TABLE media_api_keys ADD COLUMN created_by_user_id uuid REFERENCES users ON DELETE SET NULL;

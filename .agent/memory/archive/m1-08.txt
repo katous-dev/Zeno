@@ -1,0 +1,5 @@
+Quota reservations, signed uploads and reconciliation
+08.01–03 object key safety, prefix deletion, SVG attachment, workspace signer. New IAM_SIGNING_SECRET must be persisted with configuration.
+08.04–07 10 concurrent reservations, physical space rejection, 9/10 overwrite 5 with 5 and 3, PUT replay. Live RustFS denied incorrect Content-Length.
+08.08–13 Multipart 8 MiB + 7 bytes, parts and ETags validated, cross-workspace rejection, abort, missing completion sweep and snapshot convergence. Media completion hook to connect in 10.
+go test -race -count=1 ./... plus go vet passed, 14 packages.

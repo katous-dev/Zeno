@@ -29,11 +29,11 @@ func (s *S3) Put(ctx context.Context, b, k string, n int64, ttl time.Duration) (
 	}
 	return Signed{v.URL, s.principal}, nil
 }
-func (s *S3) Part(ctx context.Context, b, k, id string, n int32, ttl time.Duration) (Signed, error) {
-	if id == "" || n < 1 || n > 10000 || ttl <= 0 {
+func (s *S3) Part(ctx context.Context, b, k, id string, n int32, length int64, ttl time.Duration) (Signed, error) {
+	if length <= 0 || id == "" || n < 1 || n > 10000 || ttl <= 0 {
 		return Signed{}, Invalid
 	}
-	v, e := s.sign.PresignUploadPart(ctx, &s3.UploadPartInput{Bucket: &b, Key: &k, UploadId: &id, PartNumber: &n}, expires(ttl))
+	v, e := s.sign.PresignUploadPart(ctx, &s3.UploadPartInput{Bucket: &b, Key: &k, UploadId: &id, PartNumber: &n, ContentLength: &length}, expires(ttl))
 	if e != nil {
 		return Signed{}, safe(e)
 	}

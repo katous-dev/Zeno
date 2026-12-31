@@ -33,7 +33,7 @@ func TestAuthLifecycle(t *testing.T) {
 	}
 	pool := testdb.Open(t)
 	const origin = "http://localhost:3000"
-	s := &Service{Pool: pool, Origin: origin, Mail: failMail{}, Key: []byte(token()), IAM: offline{}}
+	s := &Service{IAMKey: []byte(token()), Pool: pool, Origin: origin, Mail: failMail{}, Key: []byte(token()), IAM: offline{}}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	s.RegisterRoutes(r)

@@ -143,8 +143,21 @@ func TestRustFS(t *testing.T) {
 	}
 	upload, e := sign.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &b, Key: &k})
 	must("init", safe(e))
-	part, e := sign.Part(ctx, b, k, *upload.UploadId, 1, time.Minute)
+	part, e := sign.Part(ctx, b, k, *upload.UploadId, 1, 3, time.Minute)
 	must("part", e)
+	for _, signed := range []Signed{put, part} {
+		u, _ := url.Parse(signed.URL)
+		t.Log("signed", u.Query().Get("X-Amz-SignedHeaders"))
+		req, _ := http.NewRequest("PUT", signed.URL, strings.NewReader("incorrect"))
+		res, e := http.DefaultClient.Do(req)
+		if e != nil {
+			t.Fatal("transport")
+		}
+		res.Body.Close()
+		if res.StatusCode/100 == 2 {
+			t.Error("size mismatch accepted")
+		}
+	}
 	request("before part", "PUT", part, 200)
 	must("suspend", admin.Suspend(ctx, i, []string{child.ID}))
 	request("after GET", "GET", get, 403)

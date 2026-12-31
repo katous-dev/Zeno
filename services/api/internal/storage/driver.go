@@ -19,7 +19,7 @@ type ObjectStorageDriver interface {
 	Create(context.Context, string) error
 	Get(context.Context, string, string, time.Duration) (Signed, error)
 	Put(context.Context, string, string, int64, time.Duration) (Signed, error)
-	Part(context.Context, string, string, string, int32, time.Duration) (Signed, error)
+	Part(context.Context, string, string, string, int32, int64, time.Duration) (Signed, error)
 }
 type StorageIAMAdminDriver interface {
 	Healthy(context.Context) error

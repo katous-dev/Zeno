@@ -57,7 +57,10 @@ func (s *Service) verify(ctx context.Context, raw string) (any, error) {
 		if e != nil {
 			return unauthorized
 		}
-		i.Secret = token()[:32]
+		if len(s.IAMKey) < 32 {
+			return storage.Unavailable
+		}
+		i = storage.WorkspaceIdentity(s.IAMKey, i.ID, i.Prefix)
 		if e = s.IAM.Provision(ctx, i); e != nil {
 			return fault(503, "STORAGE_UNAVAILABLE", "Storage unavailable")
 		}

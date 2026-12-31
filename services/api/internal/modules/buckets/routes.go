@@ -16,6 +16,7 @@ import (
 )
 
 type Driver interface {
+	HasUploads(context.Context, string) (bool, error)
 	Create(context.Context, string) error
 	Absent(context.Context, string) (bool, error)
 	Remove(context.Context, string) error
@@ -26,6 +27,7 @@ type Driver interface {
 	Empty(context.Context, string) error
 }
 type Service struct {
+	AdminEndpoint                 string
 	Pool                          *pgxpool.Pool
 	Driver                        Driver
 	Admin                         storage.StorageIAMAdminDriver

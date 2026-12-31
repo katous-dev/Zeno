@@ -20,6 +20,7 @@ import (
 )
 
 type Service struct {
+	IAMKey []byte
 	Pool   *pgxpool.Pool
 	Mail   sender.Sender
 	IAM    storage.StorageIAMAdminDriver

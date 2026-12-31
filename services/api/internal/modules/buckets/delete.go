@@ -15,7 +15,11 @@ func (s *Service) erase(ctx context.Context, a Actor, b Bucket, in Input, remove
 		if e != nil {
 			return offline
 		}
-		if n > 0 {
+		pending, err := s.Driver.HasUploads(ctx, b.Physical)
+		if err != nil {
+			return offline
+		}
+		if n > 0 || pending {
 			return Fault(409, "BUCKET_NOT_EMPTY", "Bucket is not empty")
 		}
 		rows, e := s.Pool.Query(ctx, "SELECT access_key_id FROM access_keys WHERE workspace_id=$1 AND bucket_id=$2 AND revoked_at IS NULL", a.WorkspaceID, b.ID)
@@ -39,6 +43,9 @@ func (s *Service) erase(ctx context.Context, a Actor, b Bucket, in Input, remove
 	}
 	e := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, e := tx.Exec(ctx, "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", a.WorkspaceID); e != nil {
+			return e
+		}
+		if _, e := tx.Exec(ctx, "UPDATE upload_reservations SET status=CASE WHEN status='committed' THEN 'settled' ELSE 'aborted' END WHERE workspace_id=$1 AND bucket_id=$2 AND status IN ('active','finalizing','reconciling','committed')", a.WorkspaceID, b.ID); e != nil {
 			return e
 		}
 		if e := Retire(ctx, tx, a.WorkspaceID, b.ID, nil); e != nil {
