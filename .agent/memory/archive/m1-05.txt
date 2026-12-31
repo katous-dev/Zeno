@@ -1,0 +1,4 @@
+Auth, email verification, refresh rotation and PostgreSQL revocation
+05.01–05 TestAuthLifecycle Argon2id, failed mail rollback, real Mailpit, IAM outage retry on RustFS, one-use verification, login. Resend HTTP stub and opt-in logging TestProvider.
+05.06–10 Same cookie raced through Gin, one rotation, unknown token rejected, reuse after 16s revokes session and JWT, logout and reset. Authorization reads PostgreSQL directly.
+05.11–12 TestLimitOffline, TestThrottle, all nine routes with test fixtures. go test -race -count=1 ./... plus go vet ./... passed. Browser E2E remains pending.

@@ -6,8 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
+	"strconv"
 	"zeno.local/api/db"
+	"zeno.local/api/internal/modules/auth"
 	"zeno.local/api/internal/platform/database"
+	"zeno.local/api/internal/platform/mail"
+	"zeno.local/api/internal/storage"
 
 	"github.com/redis/go-redis/v9"
 	"net"
@@ -76,7 +80,7 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 		return err
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	storage := func(ctx context.Context) error {
+	storageProbe := func(ctx context.Context) error {
 		req, e := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(cfg.Storage, "/")+"/health", nil)
 		if e != nil {
 			return e
@@ -96,7 +100,12 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	if err != nil {
 		return err
 	}
-	r.GET("/internal/ready", readiness(database, storage, func(ctx context.Context) error { return cache.Ping(ctx).Err() }))
+	r.GET("/internal/ready", readiness(database, storageProbe, func(ctx context.Context) error { return cache.Ping(ctx).Err() }))
+	admin := storage.NewAdmin(cfg.Storage, cfg.Region, storage.Identity{ID: cfg.AccessKey, Secret: cfg.Secrets["RUSTFS_SECRET_KEY"]})
+	sender := mail.Provider{Mode: cfg.MailMode, Address: net.JoinHostPort(cfg.SMTPHost, strconv.Itoa(cfg.SMTPPort)), From: cfg.MailFrom, APIKey: cfg.Secrets["RESEND_API_KEY"], Log: os.Stdout}
+	accounts := &auth.Service{Pool: pool, Mail: sender, IAM: admin, Origin: cfg.AppURL, Key: []byte(cfg.Secrets["JWT_ACCESS_SECRET"]), Secure: cfg.Production || strings.HasPrefix(cfg.AppURL, "https://")}
+	accounts.Limits.Redis = cache
+	accounts.RegisterRoutes(r)
 	ln, err := net.Listen("tcp", ":4000")
 	if err != nil {
 		return err

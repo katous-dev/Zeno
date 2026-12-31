@@ -1,1 +1,1 @@
-M1 liên tục 00–12. Đã checkpoint đến 04. Tiếp 05. Windows, chưa cutover. Xem progress.txt.
+M1 liên tục 00–12. Đã checkpoint đến 05. Tiếp 06. Windows, chưa cutover. Xem progress.txt.

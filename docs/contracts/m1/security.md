@@ -24,3 +24,5 @@ SEC02 · [Bằng chứng](../../../.agent/memory/archive/m1-02.txt)
 SEC03 · [Bằng chứng](../../../.agent/memory/archive/m1-03.txt)
 
 SEC04 · [Bằng chứng](../../../.agent/memory/archive/m1-04.txt)
+
+SEC05 · [Bằng chứng](../../../.agent/memory/archive/m1-05.txt)

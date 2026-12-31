@@ -51,7 +51,7 @@ func create(ctx context.Context, tx pgx.Tx, in Input, admin bool) (uuid.UUID, er
 	}
 	if tag.RowsAffected() == 0 {
 		if !admin {
-			return uuid.Nil, errors.New("account exists")
+			return uuid.Nil, Exists
 		}
 		err = tx.QueryRow(ctx, "SELECT id FROM users WHERE email=$1 AND role='super_admin'", email).Scan(&id)
 		return id, err
@@ -61,7 +61,7 @@ func create(ctx context.Context, tx pgx.Tx, in Input, admin bool) (uuid.UUID, er
 		return uuid.Nil, err
 	}
 	if tag.RowsAffected() != 1 {
-		return uuid.Nil, errors.New("storage budget exhausted")
+		return uuid.Nil, Exhausted
 	}
 	for range 8 {
 		var b [4]byte
@@ -104,3 +104,6 @@ func Seed(ctx context.Context, tx pgx.Tx, in Input, budget, reserve int64) (uuid
 	}
 	return create(ctx, tx, in, true)
 }
+
+var Exists = errors.New("account exists")
+var Exhausted = errors.New("storage budget exhausted")

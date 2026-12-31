@@ -17,13 +17,13 @@ var secretNames = []string{"JWT_ACCESS_SECRET", "MEDIA_CDN_HMAC_SECRET", "MEDIA_
 var mounts = []string{"POSTGRES_DATA_DIR", "REDIS_DATA_DIR", "RUSTFS_DATA_DIR", "MEDIA_CACHE_HOST_DIR", "MEDIA_SCRATCH_HOST_DIR"}
 
 type Config struct {
-	Production                                                              bool
-	AppURL, Database, Redis, Storage, Public, AccessKey, MailFrom, SMTPHost string
-	Secrets, Mounts                                                         map[string]string
-	Proxies                                                                 []string
-	Pool, SMTPPort                                                          int
-	Timeout                                                                 time.Duration
-	Budget                                                                  int64
+	Production                                                                                bool
+	MailMode, Region, AppURL, Database, Redis, Storage, Public, AccessKey, MailFrom, SMTPHost string
+	Secrets, Mounts                                                                           map[string]string
+	Proxies                                                                                   []string
+	Pool, SMTPPort                                                                            int
+	Timeout                                                                                   time.Duration
+	Budget                                                                                    int64
 }
 
 func (Config) String() string   { return "[config hidden]" }
@@ -45,7 +45,32 @@ func Read(get func(string) string) (Config, error) {
 		return zero, invalid("APP_ENV")
 	}
 	c := Config{Production: mode == "production", Secrets: map[string]string{}, Mounts: map[string]string{}, AccessKey: get("RUSTFS_ACCESS_KEY"), MailFrom: get("MAIL_FROM"), SMTPHost: get("SMTP_HOST")}
-	if _, err := mail.ParseAddress(c.MailFrom); err != nil || c.SMTPHost == "" || c.AccessKey == "" {
+	c.Region = get("RUSTFS_REGION")
+	if c.Region == "" {
+		c.Region = "us-east-1"
+	}
+	c.MailMode = get("MAIL_PROVIDER")
+	if c.MailMode == "" {
+		c.MailMode = "smtp"
+	}
+	switch c.MailMode {
+	case "smtp":
+		if c.SMTPHost == "" {
+			return zero, invalid("SMTP_HOST")
+		}
+	case "log":
+		if c.Production {
+			return zero, invalid("MAIL_PROVIDER")
+		}
+	case "resend":
+		c.Secrets["RESEND_API_KEY"] = get("RESEND_API_KEY")
+		if get("RESEND_API_KEY") == "" {
+			return zero, invalid("RESEND_API_KEY")
+		}
+	default:
+		return zero, invalid("MAIL_PROVIDER")
+	}
+	if _, err := mail.ParseAddress(c.MailFrom); err != nil || c.AccessKey == "" {
 		return zero, invalid("mail or service account")
 	}
 	for _, item := range []struct {
