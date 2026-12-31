@@ -7,6 +7,7 @@ import (
 	"strings"
 	"zeno.local/api/internal/modules/buckets"
 	"zeno.local/api/internal/storage"
+	"zeno.local/api/internal/worker"
 )
 
 func (s *Service) Delete(ctx context.Context, a Actor, b Bucket, c *storage.S3, in Input) (gin.H, error) {
@@ -52,6 +53,27 @@ func (s *Service) Delete(ctx context.Context, a Actor, b Bucket, c *storage.S3, 
 		})
 		if e != nil {
 			return nil, e
+		}
+		// Keep the durable job for retries, but acknowledge deletion only after
+		// the derived objects have disappeared from the storage backend.
+		if cleanup := s.B.Queue.Handlers["derived_cleanup"]; cleanup != nil {
+			rows, err := s.B.Pool.Query(ctx, `SELECT j.id,j.workspace_id,j.aggregate_id,j.generation
+                FROM outbox_jobs j JOIN media_assets m ON m.id=j.aggregate_id AND m.workspace_id=j.workspace_id
+                WHERE j.workspace_id=$1 AND m.bucket_id=$2 AND m.object_key=ANY($3::text[])
+                AND m.deleted_at IS NOT NULL AND j.topic='derived_cleanup' AND j.finished_at IS NULL`, a.WorkspaceID, b.ID, keys)
+			if err != nil {
+				return nil, err
+			}
+			jobs, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[worker.Job])
+			if err != nil {
+				return nil, err
+			}
+			for _, job := range jobs {
+				if err = cleanup.Apply(ctx, job); err != nil {
+					s.B.Queue.Notify()
+					return nil, err
+				}
+			}
 		}
 		count += len(keys)
 		if in.FolderPrefix == "" {

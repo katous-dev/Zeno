@@ -38,3 +38,4 @@ SEC09 · [Bằng chứng](../../../.agent/memory/archive/m1-09.txt)
 SEC10 · [Bằng chứng](../../../.agent/memory/archive/m1-10.txt)
 
 SEC11 · [Bằng chứng](../../../.agent/memory/archive/m1-11.txt)
+SEC12 · [Bằng chứng Windows và điều kiện còn mở](../../operations/security.md)

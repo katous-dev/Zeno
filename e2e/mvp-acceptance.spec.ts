@@ -9,8 +9,8 @@ import {
 import { expect, test } from '@playwright/test';
 
 const API_BASE_URL = 'http://localhost:4000';
-const S3_BASE_URL = 'http://localhost:9000';
-const MAILPIT_API_URL = 'http://127.0.0.1:8025/api/v1';
+const S3_BASE_URL = process.env.ZENO_E2E_GO === '1' ? 'http://127.0.0.1:19000' : 'http://localhost:9000';
+const MAILPIT_API_URL = process.env.ZENO_E2E_GO === '1' ? 'http://127.0.0.1:18025/api/v1' : 'http://127.0.0.1:8025/api/v1';
 const ODD_MULTIPART_FILE_BYTES = 12_897_485; // ~12.3 MiB (8 MiB Part 1 + 4,508,877-byte odd Part 2)
 
 interface MailpitMessageSummary {
@@ -399,7 +399,7 @@ test.describe('RustFS Multi-Tenant Cloud Admin — Full-Stack MVP Acceptance (§
 				const adminPage = await adminContext.newPage();
 				await adminPage.goto('/login');
 				await adminPage.locator('#login-email').fill('admin@rustfs.local');
-				await adminPage.locator('#login-password').fill('ChangeMe123!');
+				await adminPage.locator('#login-password').fill(process.env.ZENO_E2E_GO === '1' ? process.env.M1_TEST_ADMIN_PASSWORD! : 'ChangeMe123!');
 				await adminPage.getByRole('button', { name: 'Sign in' }).click();
 				await expect(adminPage).toHaveURL(/\/overview$/);
 

@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const go = process.env.ZENO_E2E_GO === '1';
+const binary = process.platform === 'win32' ? '.exe' : '';
+const executable = (file: string) => process.platform === 'win32' ? file.replaceAll('/', '\\') + binary : './' + file + binary;
 export default defineConfig({
 	testDir: './e2e',
 	fullyParallel: false,
@@ -13,8 +16,8 @@ export default defineConfig({
 	reporter: [['list']],
 	use: {
 		baseURL: 'http://localhost:3000',
-		trace: 'retain-on-failure',
-		screenshot: 'only-on-failure',
+		trace: go ? 'off' : 'retain-on-failure',
+		screenshot: go ? 'off' : 'only-on-failure',
 	},
 	projects: [
 		{
@@ -22,7 +25,12 @@ export default defineConfig({
 			use: { ...devices['Desktop Chrome'] },
 		},
 	],
-	webServer: [
+	webServer: go ? [
+        { command: executable('.agent/memory/work/zeno-api'), url: 'http://127.0.0.1:4000/api/health', reuseExistingServer: false },
+        { command: executable('services/media/target/debug/zeno-media') + ' --mode gateway', url: 'http://127.0.0.1:18080/health', reuseExistingServer: false, env: { PORT: '18080' } },
+        { command: 'pnpm --filter @rustfs-cloud/web dev', url: 'http://localhost:3000/login', reuseExistingServer: false, timeout: 120_000,
+            env: { PORT: '3000', NEXT_PUBLIC_API_URL: 'http://localhost:4000', NEXT_PUBLIC_S3_ENDPOINT: 'http://127.0.0.1:19000', NEXT_PUBLIC_CDN_ENDPOINT:'http://127.0.0.1:18080' } },
+    ] : [
 		{
 			command:
 				'pnpm --filter @rustfs-cloud/api build && pnpm --filter @rustfs-cloud/api db:migrate && pnpm --filter @rustfs-cloud/api db:seed && pnpm --filter @rustfs-cloud/api start',

@@ -1,0 +1,59 @@
+{
+	email {$ACME_EMAIL}
+}
+
+:2020 {
+	respond /healthz "ok" 200
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy web:3000
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	@private path /api/internal /api/internal/* /internal /internal/*
+	respond @private 404
+	reverse_proxy api:4000
+}
+
+{$S3_DOMAIN} {
+	header {
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	# Unbuffered S3 data-plane proxy: request_buffers is intentionally omitted so
+	# multipart uploads never buffer to disk, and flush_interval -1 streams immediately.
+	@private path /rustfs /rustfs/* /minio /minio/*
+	respond @private 404
+	reverse_proxy rustfs:9000 {
+		flush_interval -1
+	}
+}
+
+{$CDN_DOMAIN} {
+	header {
+		-Server
+	}
+
+	# Preserve media-gateway security/cache/CORS headers and stream responses unbuffered.
+	reverse_proxy media-gateway:8080 {
+		flush_interval -1
+	}
+}

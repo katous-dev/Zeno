@@ -145,6 +145,21 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	if derived == "" {
 		derived = "zeno-media-derived"
 	}
+	absent, err := objects.Absent(startup, derived)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	if absent {
+		if err = objects.Create(startup, derived); err != nil {
+			ln.Close()
+			return err
+		}
+	}
+	if objects.Access(startup, derived, false) != nil || objects.Lifecycle(startup, derived) != nil {
+		ln.Close()
+		return errors.New("private derived storage unavailable")
+	}
 	if bs.CDN == "" {
 		bs.CDN = "http://localhost:8080"
 	}

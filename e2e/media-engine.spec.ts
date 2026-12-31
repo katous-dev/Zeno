@@ -19,9 +19,9 @@ import type {
 import { expect, test } from '@playwright/test';
 
 const API_BASE_URL = 'http://localhost:4000';
-const S3_BASE_URL = 'http://localhost:9000';
-const CDN_BASE_URL = 'http://127.0.0.1:8080';
-const MAILPIT_API_URL = 'http://127.0.0.1:8025/api/v1';
+const S3_BASE_URL = process.env.ZENO_E2E_GO === '1' ? 'http://127.0.0.1:19000' : 'http://localhost:9000';
+const CDN_BASE_URL = process.env.ZENO_E2E_GO === '1' ? 'http://127.0.0.1:18080' : 'http://127.0.0.1:8080';
+const MAILPIT_API_URL = process.env.ZENO_E2E_GO === '1' ? 'http://127.0.0.1:18025/api/v1' : 'http://127.0.0.1:8025/api/v1';
 const DERIVED_BUCKET = 'zeno-media-derived';
 const EXIF_SENTINEL = 'ZENO_FAKE_EXIF_GPS_SECRET_COORDS_10_7769_106_7009';
 
@@ -342,8 +342,8 @@ test.describe('RustFS Media Engine & CDN Pipeline — Full E2E Lifecycle', () =>
 			region: 'us-east-1',
 			forcePathStyle: true,
 			credentials: {
-				accessKeyId: 'rustfsadmin',
-				secretAccessKey: 'rustfsadmin',
+				accessKeyId: process.env.ZENO_E2E_GO === '1' ? 'zenofixture' : 'rustfsadmin',
+				secretAccessKey: process.env.ZENO_E2E_GO === '1' ? process.env.M1_TEST_S3_PASSWORD! : 'rustfsadmin',
 			},
 		});
 
@@ -402,7 +402,7 @@ test.describe('RustFS Media Engine & CDN Pipeline — Full E2E Lifecycle', () =>
 					const adminPage = await adminContext.newPage();
 					await adminPage.goto('/login');
 					await adminPage.locator('#login-email').fill('admin@rustfs.local');
-					await adminPage.locator('#login-password').fill('ChangeMe123!');
+					await adminPage.locator('#login-password').fill(process.env.ZENO_E2E_GO === '1' ? process.env.M1_TEST_ADMIN_PASSWORD! : 'ChangeMe123!');
 					await adminPage.getByRole('button', { name: 'Sign in' }).click();
 					await expect(adminPage).toHaveURL(/\/overview$/);
 

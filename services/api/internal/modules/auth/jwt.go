@@ -45,7 +45,7 @@ func (s *Service) Subject(c *gin.Context) (uuid.UUID, error) {
 		return uuid.Nil, unauthorized
 	}
 	if e = active(u); e != nil {
-		return uuid.Nil, e
+		return uuid.Nil, unauthorized
 	}
 	if p.Version != u.Version || p.Ms <= u.Cutoff.UnixMilli() || p.Email != u.Email || p.Prefix != u.Prefix || p.Role != u.Role {
 		return uuid.Nil, unauthorized

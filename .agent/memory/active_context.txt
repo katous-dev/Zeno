@@ -1,1 +1,1 @@
-M1 liên tục 00–12. Đã checkpoint đến 11. Tiếp 12. Windows, chưa cutover. Xem progress.txt.
+M1 checkpoint Windows đến Plan 12. Còn 10.15 và nghiệm thu hạ tầng, backup, bảo mật, benchmark, rollback. Chưa cutover. Xem archive/m1-12.txt.

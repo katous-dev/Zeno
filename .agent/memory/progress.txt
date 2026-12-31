@@ -10,3 +10,4 @@ Plan 08 kiểm tra đạt, xem archive/m1-08.txt.
 Plan 09 kiểm tra đạt, xem archive/m1-09.txt.
 Plan 10 kiểm tra Windows, 10.15 còn GPU Ubuntu, xem archive/m1-10.txt.
 Plan 11 kiểm tra Windows, còn 11.09 đối soát remote, xem archive/m1-11.txt.
+11.09 f7e1692 đã kiểm tra IAM từ xa. Plan 12 checkpoint Windows 2/2 E2E, xem archive/m1-12.txt.

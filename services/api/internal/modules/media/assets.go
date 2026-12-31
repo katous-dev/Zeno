@@ -25,7 +25,7 @@ type Upload struct {
 func (s *Service) get(ctx context.Context, a Actor, k Key, id uuid.UUID) (gin.H, error) {
 	var raw []byte
 	e := s.B.Pool.QueryRow(ctx, `SELECT jsonb_build_object('id',id,'userId',$1::uuid,'bucketId',bucket_id,'objectKey',object_key,'kind',kind,'sourceSizeBytes',source_size_bytes,'sourceEtag',source_etag,'mimeDetected',mime_detected,'width',width,'height',height,'durationMs',duration_ms,'derivedBucket',derived_bucket,'derivedPrefix',derived_prefix,'derivedBytes',derived_bytes,'hlsStatus',hls_status,'hlsRenditions',hls_renditions,'webhookUrl',webhook_url,'supersededAt',superseded_at,'createdAt',created_at,'updatedAt',updated_at,'deletedAt',deleted_at)
-FROM media_assets WHERE id=$2 AND workspace_id=$3 AND deleted_at IS NULL AND superseded_at IS NULL AND ($4::uuid IS NULL OR media_api_key_id=$4) AND ($5::uuid IS NULL OR bucket_id=$5)`, a.UserID, id, a.WorkspaceID, optional(k.ID), k.Bucket).Scan(&raw)
+FROM media_assets WHERE id=$2 AND workspace_id=$3 AND deleted_at IS NULL AND superseded_at IS NULL AND ($4::uuid IS NULL OR media_api_key_id=$4 OR (media_api_key_id IS NULL AND upload_complete)) AND ($5::uuid IS NULL OR bucket_id=$5)`, a.UserID, id, a.WorkspaceID, optional(k.ID), k.Bucket).Scan(&raw)
 	if e != nil {
 		return nil, missing
 	}

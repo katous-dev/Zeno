@@ -1,0 +1,126 @@
+name: zeno-m1
+services:
+  pg:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: zeno_go
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?}
+      PGDATA: /var/lib/postgresql/data/db
+    volumes:
+      - type: bind
+        source: ${POSTGRES_DATA_DIR:?}
+        target: /var/lib/postgresql/data
+        read_only: false
+        bind: { create_host_path: false }
+    mem_limit: 1g
+    cpus: 1
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--save","","--appendonly","${REDIS_AOF:-no}","--maxmemory","128mb","--maxmemory-policy","noeviction"]
+    volumes:
+      - type: bind
+        source: ${REDIS_DATA_DIR:?}
+        target: /data
+        read_only: false
+        bind: { create_host_path: false }
+    mem_limit: 256m
+    cpus: 0.5
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    environment:
+      RUSTFS_VOLUMES: /data/objects
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?}
+    volumes:
+      - type: bind
+        source: ${RUSTFS_DATA_DIR:?}
+        target: /data
+        read_only: false
+        bind: { create_host_path: false }
+    mem_limit: 2g
+    cpus: 2
+  api:
+    image: zeno-core:m1
+    restart: on-failure:5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: ./secrets/api.env
+    environment:
+      APP_ENV: production
+      POSTGRES_DATA_DIR: /probe/pg
+      REDIS_DATA_DIR: /probe/redis
+      RUSTFS_DATA_DIR: /probe/storage
+      MEDIA_CACHE_HOST_DIR: /probe/cache
+      MEDIA_SCRATCH_HOST_DIR: /probe/scratch
+    volumes:
+      - type: bind
+        source: ${POSTGRES_DATA_DIR:?}/.probe
+        target: /probe/pg
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${REDIS_DATA_DIR:?}/.probe
+        target: /probe/redis
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${RUSTFS_DATA_DIR:?}/.probe
+        target: /probe/storage
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${MEDIA_CACHE_HOST_DIR:?}/.probe
+        target: /probe/cache
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${MEDIA_SCRATCH_HOST_DIR:?}/.probe
+        target: /probe/scratch
+        read_only: true
+        bind: { create_host_path: false }
+    mem_limit: 512m
+    cpus: 1
+  media-gateway:
+    image: zeno-media:m1
+    command: ["zeno-media","--mode","gateway"]
+    env_file: ./secrets/gateway.env
+    volumes:
+      - type: bind
+        source: ${MEDIA_CACHE_HOST_DIR:?}
+        target: /cache
+        read_only: false
+        bind: { create_host_path: false }
+    mem_limit: 768m
+    cpus: 1
+  media-worker:
+    image: zeno-media:m1
+    command: ["zeno-media","--mode","worker"]
+    env_file: ./secrets/worker.env
+    environment:
+      VIDEO_ENCODER: cpu
+      MEDIA_TMP_DIR: /scratch
+    volumes:
+      - type: bind
+        source: ${MEDIA_SCRATCH_HOST_DIR:?}
+        target: /scratch
+        read_only: false
+        bind: { create_host_path: false }
+    mem_limit: 2g
+    cpus: 2
+  web:
+    image: zeno-web:m1
+    mem_limit: 512m
+    cpus: 1
+  caddy:
+    image: caddy:2-alpine
+    env_file: ./secrets/domains.env
+    ports: ["80:80","443:443"]
+    volumes:
+      - ./caddy/Caddyfile.m1:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    mem_limit: 256m
+    cpus: 1
+volumes:
+  caddy_data:

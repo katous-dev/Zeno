@@ -1,0 +1,5 @@
+12.01–02 Go image nonroot 65532 with embedded migrations and Syft SBOM. Isolated Compose project for E2E.
+12.03–06 Separate staged m1-prod/m1-gpu/Caddyfile.m1. Compose config --no-env-resolution and Caddy validate passed. No actual Ubuntu mounts, GPU, TLS or capacity measurements.
+12.07–08 Docker PG16 recovery smoke passed including wrong age key, fingerprint, grants and overdue check. No offsite restore rehearsal.
+12.09–10 Both Chromium suites passed on real Go/Rust/FFmpeg CPU. Final 2 passed (1.1m). No changes in apps/web or apps/api. See docs/operations/e2e.md for drift and pool caveats.
+12.11–15 Partial security evidence, nine hardware measurements and rollback pending. Do not cut over or remove NestJS.

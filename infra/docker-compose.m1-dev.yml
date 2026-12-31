@@ -1,0 +1,33 @@
+# Isolated, disposable dependencies for Windows-hosted Go and Rust processes.
+services:
+  pg:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${M1_TEST_DB_PASSWORD:?run infra/ops/e2e.ps1}
+      POSTGRES_DB: zeno_go
+    ports: ["127.0.0.1:15432:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "zeno_go"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["127.0.0.1:16379:6379"]
+  mail:
+    image: axllent/mailpit:v1.21
+    ports: ["127.0.0.1:11025:1025", "127.0.0.1:18025:8025"]
+  s3:
+    image: rustfs/rustfs:1.0.4
+    environment:
+      RUSTFS_ACCESS_KEY: zenofixture
+      RUSTFS_SECRET_KEY: ${M1_TEST_S3_PASSWORD:?missing fixture secret}
+      RUSTFS_VOLUMES: /data
+    ports: ["127.0.0.1:19000:9000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

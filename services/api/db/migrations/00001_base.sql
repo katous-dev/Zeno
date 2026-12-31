@@ -65,7 +65,7 @@ CREATE TABLE buckets (
  generation bigint NOT NULL DEFAULT 1,last_sync_started_at timestamptz,usage_synced_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),deleted_at timestamptz,
  public_access_block boolean NOT NULL DEFAULT true,is_public_read boolean NOT NULL DEFAULT false,
- cdn_enabled boolean NOT NULL DEFAULT false,auto_transcode_video boolean NOT NULL DEFAULT false,
+ cdn_enabled boolean NOT NULL DEFAULT true,auto_transcode_video boolean NOT NULL DEFAULT false,
  display_name text NOT NULL,rustfs_bucket_name text NOT NULL,
  storage_mode text NOT NULL DEFAULT 's3_native' CHECK(storage_mode='s3_native'),
  upload_cors_origins text[] NOT NULL DEFAULT '{}',cdn_cors_origins text[] NOT NULL DEFAULT '{}',
