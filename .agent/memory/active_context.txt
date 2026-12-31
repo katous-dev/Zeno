@@ -1,1 +1,1 @@
-M1 đã được phép chạy liên tục 00–12. 00 hoàn thành inventory. Tiếp theo 01.01 Go foundation. Windows, không cutover trước Ubuntu. Xem .agent/memory/progress.txt.
+M1 liên tục 00–12. 00 và 01 đã checkpoint. 02 DB mới, chỉ dùng container thử nghiệm. Windows, chưa cutover.

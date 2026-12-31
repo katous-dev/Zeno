@@ -1,0 +1,5 @@
+Zeno Core
+The Go control plane in services/api is distributed under Apache License 2.0.
+Third-party dependencies retain their respective licenses. The module
+inventory is in services/api/go.mod and checksums are in services/api/go.sum.
+Build tooling includes sqlc v1.32.0. No enterprise implementation is included.
