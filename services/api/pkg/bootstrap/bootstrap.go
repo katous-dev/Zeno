@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"zeno.local/api/db"
 	"zeno.local/api/internal/middleware"
+	"zeno.local/api/internal/modules/accesskeys"
 	"zeno.local/api/internal/modules/auth"
 	"zeno.local/api/internal/modules/buckets"
 	uploads "zeno.local/api/internal/modules/objects"
@@ -130,6 +131,8 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 		return int64(v.Free)
 	}}
 	us.Register(protected)
+	keys := &accesskeys.Service{B: bs}
+	keys.Register(protected)
 	queue.Handlers["bucket_cleanup"] = buckets.Cleanup{S: bs}
 	queue.Alert = func(id uuid.UUID) { fmt.Fprintln(os.Stderr, "outbox job dead", id) }
 	jobs, stop := context.WithCancel(ctx)
@@ -138,6 +141,8 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 		defer close(stopped)
 		queue.Run(jobs, func(error) { fmt.Fprintln(os.Stderr, "outbox dispatch failed") })
 	}()
+	keyDone := make(chan struct{})
+	go func() { defer close(keyDone); keys.Run(jobs, func() { fmt.Fprintln(os.Stderr, "key sweep failed") }) }()
 	uploadsDone := make(chan struct{})
 	go func() {
 		defer close(uploadsDone)
@@ -145,7 +150,7 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	}()
 	syncDone := make(chan struct{})
 	go func() { defer close(syncDone); bs.Run(jobs, func() { fmt.Fprintln(os.Stderr, "usage scan failed") }) }()
-	defer func() { stop(); <-stopped; <-syncDone; <-uploadsDone }()
+	defer func() { stop(); <-stopped; <-syncDone; <-uploadsDone; <-keyDone }()
 	return serve(ctx, transport.Server(":4000", r, cfg.Timeout), ln, cfg.Timeout)
 }
 func serve(ctx context.Context, s *http.Server, ln net.Listener, timeout time.Duration) error {

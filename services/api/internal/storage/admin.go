@@ -61,6 +61,12 @@ func (a *Admin) call(ctx context.Context, method, path string, q url.Values, inp
 		return Missing
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		if path == "delete-service-account" {
+			body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+			if strings.Contains(strings.ToLower(string(body)), "service account not exist") {
+				return Missing
+			}
+		}
 		return Unavailable
 	}
 	if output != nil && json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(output) != nil {
@@ -98,7 +104,7 @@ func (a *Admin) Issue(ctx context.Context, parent, child Identity, bucket, scope
 	if e != nil {
 		return Invalid
 	}
-	body := map[string]string{"targetUser": parent.ID, "accessKey": child.ID, "secretKey": child.Secret, "name": child.ID, "policy": string(raw)}
+	body := map[string]string{"targetUser": parent.ID, "accessKey": child.ID, "secretKey": child.Secret, "name": "sa-" + child.ID[:min(28, len(child.ID))], "policy": string(raw)}
 	if expiry != nil {
 		body["expiration"] = expiry.UTC().Format(time.RFC3339)
 	}

@@ -1,0 +1,4 @@
+Access keys, idempotency, revocation and expiry
+09.01–05 TestKeys scoped account, duplicate requests, quota and secret-free list. TestRustFS read_only/write_only/read_write.
+09.06–09 SDK delete and multipart, revoked credential denied, expiry and orphan cleanup, idempotent delete.
+Full race suite and vet passed with fresh PostgreSQL test DBs and a fresh RustFS container, 15 packages. Earlier shared RustFS with 37 buckets timed out waiting for quota convergence in three packages. Keep release gate until stress verified.

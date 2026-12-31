@@ -146,3 +146,5 @@ CREATE INDEX key_expiry ON access_keys(expires_at) WHERE revoked_at IS NULL;
 ALTER TABLE buckets ADD COLUMN created_by_user_id uuid REFERENCES users ON DELETE SET NULL;
 ALTER TABLE access_keys ADD COLUMN created_by_user_id uuid REFERENCES users ON DELETE SET NULL;
 ALTER TABLE media_api_keys ADD COLUMN created_by_user_id uuid REFERENCES users ON DELETE SET NULL;
+ALTER TABLE access_keys ADD COLUMN request_id bytea;
+CREATE UNIQUE INDEX access_request ON access_keys(workspace_id,request_id) WHERE request_id IS NOT NULL;

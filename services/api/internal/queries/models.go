@@ -24,6 +24,7 @@ type AccessKey struct {
 	Scope           string             `json:"scope"`
 	Status          string             `json:"status"`
 	CreatedByUserID pgtype.UUID        `json:"created_by_user_id"`
+	RequestID       []byte             `json:"request_id"`
 }
 
 type AuditLog struct {
