@@ -1,0 +1,4 @@
+Transactional outbox, leases, retry and audit
+06.01–05 TestRecovery PostgreSQL rollback with dedupe, two competing owners, expired lease and stale ACK, retry ceiling and dead alert.
+06.06–10 Fake remote confirms prior effect before replay, generation stale superseded, polling independent of Redis, canceled cron unlock, ops replay audit and backlog age. Domain adapters register as their plans land.
+go test -race -count=1 ./... and go vet ./... passed.

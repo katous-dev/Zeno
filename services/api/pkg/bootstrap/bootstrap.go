@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"strconv"
 	"zeno.local/api/db"
 	"zeno.local/api/internal/modules/auth"
 	"zeno.local/api/internal/platform/database"
 	"zeno.local/api/internal/platform/mail"
 	"zeno.local/api/internal/storage"
+	"zeno.local/api/internal/worker"
 
 	"github.com/redis/go-redis/v9"
 	"net"
@@ -110,6 +112,15 @@ func Run(ctx context.Context, cfg config.Config, hooks edition.Hooks) error {
 	if err != nil {
 		return err
 	}
+	queue := worker.New(pool)
+	queue.Alert = func(id uuid.UUID) { fmt.Fprintln(os.Stderr, "outbox job dead", id) }
+	jobs, stop := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		queue.Run(jobs, func(error) { fmt.Fprintln(os.Stderr, "outbox dispatch failed") })
+	}()
+	defer func() { stop(); <-stopped }()
 	return serve(ctx, transport.Server(":4000", r, cfg.Timeout), ln, cfg.Timeout)
 }
 func serve(ctx context.Context, s *http.Server, ln net.Listener, timeout time.Duration) error {

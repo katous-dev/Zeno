@@ -184,7 +184,7 @@ func TestBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, string(roles)); err != nil {
+	if _, err = tx.Exec(ctx, strings.ReplaceAll(string(roles), "zeno_ops", "zeno_ops_fixture")); err != nil {
 		t.Fatal(err)
 	}
 	for _, role := range []string{"zeno_api", "zeno_worker", "zeno_gateway", "zeno_backup"} {

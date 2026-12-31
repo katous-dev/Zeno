@@ -4,3 +4,4 @@ Plan 02 kiểm tra đạt, xem archive/m1-02.txt.
 Plan 03 kiểm tra đạt, xem archive/m1-03.txt.
 Plan 04 kiểm tra đạt, xem archive/m1-04.txt.
 Plan 05 kiểm tra đạt, xem archive/m1-05.txt.
+Plan 06 kiểm tra đạt, xem archive/m1-06.txt.
